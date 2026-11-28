@@ -28,17 +28,6 @@ struct UpgradesScreen: View {
             }
         }
         .navigationTitle("Upgrades")
-        .toolbar {
-            if scanner.replacingAll {
-                Button("Stop Replacing") { scanner.stopReplaceAll() }
-            } else {
-                Button { confirmingAll = true } label: {
-                    Label("Replace All (\(pendingCount))", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(pendingCount == 0 || scanner.scanning)
-                .help("Replace every listed file, with the same checks as Replace")
-            }
-        }
         .confirmationDialog("Replace \(pendingCount) files?", isPresented: $confirmingAll, titleVisibility: .visible) {
             Button("Replace \(pendingCount) Files") { scanner.replaceAll() }
             Button("Cancel", role: .cancel) {}
@@ -84,8 +73,17 @@ struct UpgradesScreen: View {
                 }
             }
             Spacer()
+            if scanner.replacingAll {
+                Button("Stop Replacing") { scanner.stopReplaceAll() }
+            } else if pendingCount > 0 {
+                Button { confirmingAll = true } label: {
+                    Label("Replace All (\(pendingCount))", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(.borderedProminent)
+                .help("Replace every listed file, with the same checks as Replace")
+            }
             if scanner.scanning {
-                Button("Stop") { scanner.stop() }
+                Button("Stop Scan") { scanner.stop() }
             } else {
                 Menu {
                     Button("Rescan Everything") { scanner.start(rescanAll: true) }
