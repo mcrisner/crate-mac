@@ -102,8 +102,12 @@ public final class QueueController {
 
     /// Queues every supported link in the text. Returns how many were added.
     @discardableResult
-    public func add(text: String) -> Int {
-        let links = LinkDetector.detect(in: text)
+    public func add(text: String) -> Int { add(links: LinkDetector.detect(in: text)) }
+
+    /// Queues links, with optional quick previews (title/art) to show until
+    /// the full metadata is resolved.
+    @discardableResult
+    public func add(links: [DetectedLink], previews: [DetectedLink: LinkPreview] = [:]) -> Int {
         var added = 0
         for link in links {
             // Don't queue the same link twice while it is still pending.
@@ -115,6 +119,7 @@ public final class QueueController {
                 continue
             }
             let item = QueueItem(link: link)
+            item.preview = previews[link]
             items.insert(item, at: 0)
             added += 1
         }

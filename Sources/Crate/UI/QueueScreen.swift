@@ -11,6 +11,7 @@ struct QueueScreen: View {
     @State private var selected: QueueItem.ID?
     @State private var dropTargeted = false
     @State private var showRekordbox = false
+    @State private var staged: [StagedLink] = []
     private let clipboardTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -89,6 +90,8 @@ struct QueueScreen: View {
     }
 
     private var detected: [DetectedLink] { LinkDetector.detect(in: text) }
+    /// Links waiting to be queued: staged when you press Return.
+    private var pending: [DetectedLink] { staged.map(\.link) + detected.filter { d in !staged.contains { $0.link == d } } }
 
     private var pasteBox: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -101,9 +104,19 @@ struct QueueScreen: View {
                     TextEditor(text: $text)
                         .font(.title3)
                         .scrollContentBackground(.hidden)
-                        .frame(minHeight: 56, maxHeight: 130)
+                        .frame(minHeight: staged.isEmpty ? 56 : 30, maxHeight: 130)
+                        .onKeyPress(.return, phases: .down) { press in
+                            // Return stages the links as cards; Shift-Return types a new line.
+                            if press.modifiers.contains(.shift) { return .ignored }
+                            if press.modifiers.contains(.command) { submit(); return .handled }
+                            return stageText() ? .handled : .ignored
+                        }
+                        .onChange(of: text) { _, new in
+                            // A paste that ends in a newline stages right away.
+                            if new.hasSuffix("\n"), !LinkDetector.detect(in: new).isEmpty { _ = stageText() }
+                        }
                     if text.isEmpty {
-                        Text("Paste or drop Spotify, SoundCloud, or Apple Music links")
+                        Text(staged.isEmpty ? "Paste or drop Spotify, SoundCloud, or Apple Music links" : "Add another link")
                             .font(.title3)
                             .foregroundStyle(.tertiary)
                             .padding(.leading, 5)
@@ -111,14 +124,19 @@ struct QueueScreen: View {
                     }
                 }
             }
-            HStack(spacing: 8) {
-                let links = detected
-                if !links.isEmpty {
-                    ForEach(Array(Set(links.map(\.source))).sorted { $0.rawValue < $1.rawValue }, id: \.self) { src in
-                        Pill(text: "\(links.filter { $0.source == src }.count) \(src.label)", symbol: src.symbol, tint: src.tint)
+            if !staged.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(staged) { s in
+                        LinkCard(staged: s) { staged.removeAll { $0.id == s.id } }
                     }
-                } else if let notice = controller.lastNotice {
+                }
+            }
+            HStack(spacing: 8) {
+                if let notice = controller.lastNotice, pending.isEmpty {
                     Text(notice).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                } else if !text.isEmpty, !detected.isEmpty {
+                    Text("Press Return to check \(detected.count == 1 ? "this link" : "these links")")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if clipboardHasLink && text.isEmpty {
@@ -126,11 +144,11 @@ struct QueueScreen: View {
                         .buttonStyle(.bordered)
                 }
                 Button { submit() } label: {
-                    Text(detected.count > 1 ? "Add \(detected.count) Links" : "Add to Queue")
+                    Text(pending.count > 1 ? "Add \(pending.count) to Queue" : "Add to Queue")
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(.borderedProminent)
-                .disabled(detected.isEmpty || !controller.ready)
+                .disabled(pending.isEmpty || !controller.ready || staged.contains { $0.failed })
             }
         }
         .padding(14)
@@ -141,17 +159,43 @@ struct QueueScreen: View {
                 .opacity(dropTargeted ? 1 : 0)
         )
         .animation(.easeOut(duration: 0.15), value: dropTargeted)
+        .animation(.snappy, value: staged.map(\.id))
+    }
+
+    /// Moves the links in the text field into cards and starts loading
+    /// what each one points to. Returns false if there were no links.
+    @discardableResult
+    private func stageText() -> Bool {
+        let links = LinkDetector.detect(in: text)
+        guard !links.isEmpty else { return false }
+        for link in links where !staged.contains(where: { $0.link == link }) {
+            let s = StagedLink(link: link)
+            staged.append(s)
+            Task {
+                do { s.preview = try await LinkPreviewer.fetch(link) } catch { s.error = error.localizedDescription }
+                s.loading = false
+            }
+        }
+        text = ""
+        controller.lastNotice = nil
+        return true
     }
 
     private func submit() {
         controller.lastNotice = nil
-        if controller.add(text: text) > 0 { text = "" }
+        let links = pending
+        guard !links.isEmpty else { return }
+        let previews = Dictionary(staged.compactMap { s in s.preview.map { (s.link, $0) } }, uniquingKeysWith: { a, _ in a })
+        if controller.add(links: links, previews: previews) > 0 {
+            text = ""
+            staged = []
+        }
     }
 
     private func pasteFromClipboard() {
         guard let s = NSPasteboard.general.string(forType: .string) else { return }
-        controller.lastNotice = nil
-        controller.add(text: s)
+        text = s
+        stageText()
     }
 
     private func checkClipboard() {
@@ -166,11 +210,11 @@ struct QueueScreen: View {
         for p in providers {
             if p.canLoadObject(ofClass: URL.self) {
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { Task { @MainActor in controller.add(text: url.absoluteString) } }
+                    if let url { Task { @MainActor in text = url.absoluteString; stageText() } }
                 }
             } else if p.canLoadObject(ofClass: String.self) {
                 _ = p.loadObject(ofClass: String.self) { s, _ in
-                    if let s { Task { @MainActor in controller.add(text: s) } }
+                    if let s { Task { @MainActor in text = s; stageText() } }
                 }
             }
         }
@@ -185,7 +229,7 @@ struct QueueRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ArtworkThumb(url: item.metadata?.artworkURL, size: 42)
+            ArtworkThumb(url: item.artworkURL, size: 42)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.body.weight(.medium)).lineLimit(1)
                 HStack(spacing: 6) {
@@ -365,7 +409,7 @@ struct ItemInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                ArtworkThumb(url: item.metadata?.artworkURL, size: 72)
+                ArtworkThumb(url: item.artworkURL, size: 72)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title).font(.headline)
                     Text(item.subtitle).foregroundStyle(.secondary)
@@ -519,3 +563,57 @@ struct RecoveryPanel: View {
     static func time(_ d: Double) -> String { String(format: "%d:%02d", Int(d) / 60, Int(d) % 60) }
 }
 
+
+/// A pasted link after Return: loading, then what it points to (or why not).
+@Observable
+final class StagedLink: Identifiable {
+    let id = UUID()
+    let link: DetectedLink
+    var preview: LinkPreview?
+    var error: String?
+    var loading = true
+    var failed: Bool { error != nil }
+    init(link: DetectedLink) { self.link = link }
+}
+
+struct LinkCard: View {
+    let staged: StagedLink
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ArtworkThumb(url: staged.preview?.artworkURL, size: 36)
+            VStack(alignment: .leading, spacing: 1) {
+                if let p = staged.preview {
+                    Text(p.title).font(.body.weight(.medium)).lineLimit(1)
+                    Text([p.subtitle, p.detail].compactMap { $0 }.joined(separator: " · "))
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                } else if let e = staged.error {
+                    Text(staged.link.url.absoluteString).font(.callout).lineLimit(1).truncationMode(.middle)
+                    Text(e).font(.callout).foregroundStyle(.red).lineLimit(1)
+                } else {
+                    Text("\(staged.link.source.label) \(staged.link.kind.rawValue)").font(.body.weight(.medium))
+                    Text("Loading…").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Pill(text: staged.link.source.label, symbol: staged.link.source.symbol, tint: staged.link.source.tint)
+            Group {
+                if staged.loading {
+                    ProgressView().controlSize(.small)
+                } else if staged.failed {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                } else {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+            }
+            .frame(width: 18)
+            Button(action: remove) { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Remove this link")
+        }
+        .padding(8)
+        .background(.background.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}

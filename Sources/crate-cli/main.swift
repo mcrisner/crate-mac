@@ -26,6 +26,14 @@ func main() async {
         }
         return
     }
+    if args.contains("--preview") {
+        for l in LinkDetector.detect(in: text) {
+            let t0 = Date()
+            do { let p = try await LinkPreviewer.fetch(l); print(String(format: "%.2fs ", Date().timeIntervalSince(t0)) + "\(p.title) | \(p.subtitle ?? "-") | \(p.detail ?? "-") | art:\(p.artworkURL != nil)") }
+            catch { print("FAIL \(l.url): \(error.localizedDescription)") }
+        }
+        return
+    }
     if args.contains("--dedupe-xml") {
         try? await c.xml.dedupeByName()
         print("rekordbox XML rewritten"); return

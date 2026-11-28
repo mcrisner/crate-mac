@@ -72,8 +72,14 @@ public final class QueueItem: Identifiable {
 
     init(link: DetectedLink) { self.link = link }
 
-    public var title: String { metadata?.taggedTitle ?? link.url.absoluteString }
-    public var subtitle: String { metadata?.displayArtist ?? link.source.label }
+    /// What the link points to, from the paste field's quick lookup.
+    public internal(set) var preview: LinkPreview?
+
+    public var title: String { metadata?.taggedTitle ?? preview?.title ?? link.url.absoluteString }
+    public var subtitle: String {
+        metadata?.displayArtist ?? preview.map { [$0.subtitle, $0.detail].compactMap { $0 }.joined(separator: " · ") } ?? link.source.label
+    }
+    public var artworkURL: URL? { metadata?.artworkURL ?? preview?.artworkURL }
 
     func append(_ line: String) {
         let stamp = Self.time.string(from: Date())
