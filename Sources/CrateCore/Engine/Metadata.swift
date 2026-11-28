@@ -21,6 +21,9 @@ public struct TrackMetadata: Codable, Hashable, Sendable {
     public var source: SourceKind
     /// Platform track ID (Spotify ID, SoundCloud numeric ID) for archive files.
     public var sourceID: String?
+    /// Spotify track Crate downloads through when the source has no audio
+    /// of its own (Apple Music). Metadata still comes from the source.
+    public var matchURL: String?
 
     public var displayArtist: String { artists.joined(separator: ", ") }
 

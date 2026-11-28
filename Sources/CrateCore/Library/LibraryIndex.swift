@@ -152,7 +152,8 @@ public actor LibraryIndex {
             query("SELECT path,title,artist,isrc,duration,codec,bitrate,fingerprint FROM files WHERE isrc=? LIMIT 1", [isrc.uppercased()]) { hit = Self.row($0) }
             if let hit { return .duplicate(hit, reason: "Same ISRC (\(isrc))") }
         }
-        if let u = URL(string: meta.sourceURL) {
+        for raw in [meta.sourceURL, meta.matchURL].compactMap({ $0 }) {
+            guard let u = URL(string: raw) else { continue }
             let canon = LinkDetector.canonical(u)
             var hit: IndexedFile?
             query("SELECT f.path,f.title,f.artist,f.isrc,f.duration,f.codec,f.bitrate,f.fingerprint FROM urls u JOIN files f ON f.path=u.path WHERE u.url=? LIMIT 1", [canon]) { hit = Self.row($0) }

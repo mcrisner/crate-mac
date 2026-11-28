@@ -107,7 +107,7 @@ public enum Downloaders {
         let (file, keys): (URL, [String]) = switch meta.source {
         case .spotify: (Paths.spotdlArchive, [meta.sourceURL, meta.sourceID].compactMap { $0 })
         case .soundcloud: (Paths.scdlArchive, [meta.sourceID].compactMap { $0 })
-        default: (Paths.spotdlArchive, [])
+        default: (Paths.spotdlArchive, [meta.matchURL].compactMap { $0 })
         }
         guard !keys.isEmpty, let text = try? String(contentsOf: file, encoding: .utf8) else { return }
         let kept = text.split(separator: "\n", omittingEmptySubsequences: false).filter { line in

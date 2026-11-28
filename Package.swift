@@ -18,6 +18,11 @@ let package = Package(
             dependencies: ["CrateCore"],
             path: "Sources/Crate"
         ),
+        .executableTarget(
+            name: "crate-cli",
+            dependencies: ["CrateCore"],
+            path: "Sources/crate-cli"
+        ),
         .testTarget(
             name: "CrateCoreTests",
             dependencies: ["CrateCore"],

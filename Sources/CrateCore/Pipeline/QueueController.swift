@@ -229,6 +229,7 @@ public final class QueueController {
             switch item.link.source {
             case .spotify: resolved = try await SpotifyResolver.resolve(item.link, handle: handle, log: log)
             case .soundcloud: resolved = try await SoundCloudResolver.resolve(item.link, handle: handle, log: log)
+            case .appleMusic: resolved = try await AppleMusicResolver.resolve(item.link, log: log)
             default:
                 fail(item, "\(item.link.source.label) links arrive in a later phase.", step: 1); return
             }
@@ -280,6 +281,13 @@ public final class QueueController {
             let result: DownloadResult
             switch meta.source {
             case .spotify: result = try await Downloaders.spotdl(meta, into: dir, handle: handle, progress: progress, log: log)
+            case .appleMusic:
+                // Apple's streams are never touched: spotDL finds the audio via
+                // the matched Spotify track (or a text search), and the file is
+                // tagged with Apple's metadata below.
+                let query = meta.matchURL ?? "\(meta.displayArtist) - \(meta.title)"
+                item.append("Matching audio via spotDL: \(query)")
+                result = try await Downloaders.spotdl(meta, query: query, into: dir, handle: handle, progress: progress, log: log)
             case .soundcloud: result = try await Downloaders.scdl(meta, into: dir, handle: handle, progress: progress, log: log)
             default: fail(item, "Unsupported source", step: 1); return
             }
@@ -309,6 +317,7 @@ public final class QueueController {
             let (art, artNote) = await Artwork.fetch(for: meta, into: dir)
             if let artNote { item.append(artNote); if art == nil { item.flags.append("No artwork") } }
             var comment = meta.sourceURL
+            if let match = meta.matchURL { comment += " | matched via \(match)" }
             if transcoded { comment += " | Transcoded from \(probe.codec == "pcm_s16be" ? "Opus to AIFF" : "Opus to M4A") by Crate" }
             let readBack = try await Tagger.write(meta, comment: comment, artwork: art, to: file)
             item.append("Tagged: \(readBack.artist ?? "?") – \(readBack.title ?? "?")")
