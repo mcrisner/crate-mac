@@ -1,0 +1,110 @@
+import SwiftUI
+import AppKit
+import CrateCore
+
+struct UpgradesScreen: View {
+    @Environment(QueueController.self) private var controller
+    @State private var confirming: UpgradeCandidate?
+
+    private var scanner: UpgradeScanner { controller.upgrades }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header.padding(16)
+            Divider()
+            if scanner.candidates.isEmpty {
+                ContentUnavailableView(scanner.scanning ? "Scanning…" : "No upgrades found yet",
+                                       systemImage: "arrow.up.circle",
+                                       description: Text("Crate checks each lossy file under 256 kbps for the same recording on the artist's SoundCloud at clearly higher quality. Nothing is replaced unless you choose to."))
+                    .frame(maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(scanner.candidates.filter { $0.status != .ignored }) { c in
+                        row(c)
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+        .navigationTitle("Upgrades")
+        .confirmationDialog("Replace this file?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
+            if let c = confirming {
+                Button("Replace with \(c.pick.label)") { Task { await scanner.replace(c) } }
+                Button("Cancel", role: .cancel) {}
+            }
+        } message: {
+            if let c = confirming {
+                Text("Crate checks that the new audio is the same recording, keeps your tags and artwork, and moves \(URL(fileURLWithPath: c.path).lastPathComponent) to the Trash.\n\nrekordbox: if the file type changes (for example MP3 to M4A), it's a new file path, so cues, loops, beat grids and play history on the old file won't carry over. Re-import it and redo cues.")
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                if scanner.scanning {
+                    Text("Scanned \(scanner.scanned) of \(scanner.total) · \(scanner.found.count) upgrades found")
+                        .font(.headline).monospacedDigit()
+                    if let cur = scanner.current { Text(cur).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
+                    ProgressView(value: Double(scanner.scanned), total: Double(max(scanner.total, 1)))
+                } else {
+                    Text(scanner.found.isEmpty ? "Find better versions of tracks you have" : "\(scanner.found.count) upgrades available")
+                        .font(.headline)
+                    Text(scanner.lastScan.map { "Last scan \($0.formatted(date: .abbreviated, time: .shortened)). One file every 2 s so SoundCloud doesn't rate-limit; a full scan of ~500 files takes about 30 minutes and picks up where it stopped." }
+                         ?? "Checks one file every 2 s so SoundCloud doesn't rate-limit. A full scan of ~500 files takes about 30 minutes and can be stopped and resumed.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer()
+            if scanner.scanning {
+                Button("Stop") { scanner.stop() }
+            } else {
+                Menu {
+                    Button("Rescan Everything") { scanner.start(rescanAll: true) }
+                } label: {
+                    Text(scanner.lastScan == nil ? "Scan Library" : "Resume Scan")
+                } primaryAction: {
+                    scanner.start()
+                }
+                .fixedSize()
+                .disabled(!controller.ready)
+            }
+        }
+        .padding(14)
+        .glassPanel(cornerRadius: 16)
+    }
+
+    private func row(_ c: UpgradeCandidate) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(c.title).font(.body.weight(.medium)).lineLimit(1)
+                Text(c.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                if let m = c.message {
+                    Text(m).font(.caption).foregroundStyle(c.status == .failed ? .red : .secondary).lineLimit(2)
+                }
+            }
+            Spacer()
+            Pill(text: c.current, tint: .secondary)
+            Image(systemName: "arrow.right").foregroundStyle(.tertiary)
+            Pill(text: c.pick.label.replacingOccurrences(of: "SoundCloud ", with: ""), symbol: "cloud.fill", tint: SourceKind.soundcloud.tint)
+            switch c.status {
+            case .found, .failed:
+                Button("Listen") { if let u = URL(string: c.pick.url) { NSWorkspace.shared.open(u) } }
+                Button("Replace…") { confirming = c }.buttonStyle(.borderedProminent)
+                Menu {
+                    Button("Reveal Current File") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: c.path)]) }
+                    Button("Ignore") { scanner.ignore(c) }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize()
+            case .replacing:
+                ProgressView().controlSize(.small)
+            case .replaced:
+                Pill(text: "Replaced", symbol: "checkmark", tint: .green)
+            case .ignored:
+                EmptyView()
+            }
+        }
+        .controlSize(.small)
+        .padding(.vertical, 4)
+    }
+}

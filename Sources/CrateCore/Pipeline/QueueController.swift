@@ -26,10 +26,12 @@ public final class QueueController {
     public var lastNotice: String?
 
     public let index: LibraryIndex
+    public let upgrades: UpgradeScanner
     private var watcher: FolderWatcher?
 
     public init() {
         index = LibraryIndex(folder: AppSettings.libraryFolder)
+        upgrades = UpgradeScanner(index: index)
         history = (try? JSONDecoder().decode([HistoryEntry].self, from: Data(contentsOf: Paths.history))) ?? []
     }
 

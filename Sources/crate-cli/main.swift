@@ -35,6 +35,23 @@ func main() async {
         }
         return
     }
+    if let i = args.firstIndex(of: "--upgrade-test"), i + 1 < args.count {
+        await c.bootstrap()
+        let names = args[(i + 1)...].filter { !$0.hasPrefix("--") }
+        for f in await c.index.allFiles() where names.contains(where: { f.path.localizedCaseInsensitiveContains($0) }) {
+            var recs: [TagRecord] = []
+            try? await Tagger.read([f.path]) { recs.append($0) }
+            let rec = recs.first
+            let artists = (rec?.artist ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            var meta = TrackMetadata(title: rec?.title ?? "", artists: artists, sourceURL: "", source: .soundcloud)
+            meta.duration = f.duration
+            let score = (f.bitrate ?? 0) / 1000
+            print("\(URL(fileURLWithPath: f.path).lastPathComponent) [\(f.codec ?? "") \(score)]")
+            let p = await QualityScout.findBetter(for: meta, baseline: score, margin: max(24, score / 4), trustArtists: false, handle: nil) { print("  " + $0) }
+            print("  → \(p?.label ?? "no upgrade") \(p?.url ?? "")")
+        }
+        return
+    }
     if args.contains("--preview") {
         for l in LinkDetector.detect(in: text) {
             let t0 = Date()

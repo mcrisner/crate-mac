@@ -3,10 +3,10 @@ import AppKit
 import CrateCore
 
 enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
-    case search, queue, attention, history
+    case search, queue, attention, upgrades, history
     var id: String { rawValue }
-    var title: String { switch self { case .queue: "Queue"; case .search: "Search"; case .attention: "Needs attention"; case .history: "History" } }
-    var symbol: String { switch self { case .queue: "tray.and.arrow.down"; case .search: "magnifyingglass"; case .attention: "exclamationmark.triangle"; case .history: "clock" } }
+    var title: String { switch self { case .queue: "Queue"; case .search: "Search"; case .upgrades: "Upgrades"; case .attention: "Needs attention"; case .history: "History" } }
+    var symbol: String { switch self { case .queue: "tray.and.arrow.down"; case .search: "magnifyingglass"; case .upgrades: "arrow.up.circle"; case .attention: "exclamationmark.triangle"; case .history: "clock" } }
 }
 
 struct RootView: View {
@@ -50,6 +50,7 @@ struct RootView: View {
                 switch selection ?? .queue {
                 case .queue: QueueScreen()
                 case .search: SearchScreen()
+                case .upgrades: UpgradesScreen()
                 case .attention: AttentionScreen()
                 case .history: HistoryScreen()
                 }
@@ -77,6 +78,7 @@ struct RootView: View {
         case .queue: controller.activeItems.filter { !$0.stage.isTerminal }.count
         case .attention: controller.attentionItems.count
         case .history, .search: 0
+        case .upgrades: controller.upgrades.found.filter { $0.status == .found }.count
         }
     }
 }

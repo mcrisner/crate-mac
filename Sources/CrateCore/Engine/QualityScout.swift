@@ -11,7 +11,7 @@ import Foundation
 /// and its best format beats the YouTube Music ceiling. Nothing is ever
 /// converted up.
 public enum QualityScout {
-    public struct Pick: Sendable {
+    public struct Pick: Sendable, Codable, Hashable {
         public let url: String
         public let format: String     // yt-dlp format selector
         public let label: String      // "SoundCloud original (WAV)" / "SoundCloud AAC 160"
@@ -24,9 +24,13 @@ public enum QualityScout {
         return 128
     }
 
-    public static func findBetter(for meta: TrackMetadata, handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async -> Pick? {
+    /// `baseline` is the score to beat (defaults to the YouTube Music
+    /// ceiling); `margin` is how much better a pick must be.
+    public static func findBetter(for meta: TrackMetadata, baseline: Int? = nil, margin: Int = 1, trustArtists: Bool = true,
+                                  handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async -> Pick? {
         guard let duration = meta.duration else { return nil }
-        let wanted = Normalizer.keys(title: meta.title, artists: meta.artists, trustArtists: true)
+        let ceiling = baseline ?? youtubeMusicCeiling
+        let wanted = Normalizer.keys(title: meta.title, artists: meta.artists, trustArtists: trustArtists)
         let artistTokens = Normalizer.artistTokens(meta.artists)
         let q = "\(meta.artists.first ?? meta.displayArtist) \(meta.taggedTitle)"
         guard let r = try? await ProcessRunner.run(Paths.ytdlp.path, ["--flat-playlist", "-J", "--no-warnings", "scsearch8:\(q)"], handle: handle),
@@ -43,7 +47,7 @@ public enum QualityScout {
             return wanted.contains { w in theirs.contains { w.matches($0) } }
         }
         guard let best = matches.first, let url = best["url"] as? String else {
-            log("Quality: no official SoundCloud upload found; using YouTube Music (AAC \(youtubeMusicCeiling))")
+            log("Quality: no official SoundCloud upload found")
             return nil
         }
 
@@ -67,11 +71,11 @@ public enum QualityScout {
             if let c = candidate, c.score > (pick?.score ?? 0) { pick = c }
         }
         guard let pick else { return nil }
-        if pick.score > youtubeMusicCeiling {
-            log("Quality: \(pick.label) from the artist's SoundCloud beats YouTube Music (AAC \(youtubeMusicCeiling)); using it")
+        if pick.score >= ceiling + margin {
+            log("Quality: \(pick.label) from the artist's SoundCloud beats \(ceiling) kbps; using it")
             return pick
         }
-        log("Quality: SoundCloud upload is \(pick.label); YouTube Music (AAC \(youtubeMusicCeiling)) is as good, keeping it")
+        log("Quality: SoundCloud upload is \(pick.label); not better than \(ceiling) kbps")
         return nil
     }
 

@@ -182,6 +182,17 @@ public actor LibraryIndex {
         return .ambiguous(sorted, reason: "Same artist and title (source has no duration)")
     }
 
+    public func allFiles() -> [IndexedFile] {
+        var out: [IndexedFile] = []
+        query("SELECT path,title,artist,isrc,duration,codec,bitrate,fingerprint FROM files ORDER BY path") { out.append(Self.row($0)) }
+        return out
+    }
+
+    public func fingerprint(of path: String) -> [UInt32]? {
+        if let c = fpCache[path] { return c }
+        return file(at: path)?.fingerprint.map(Fingerprint.decode)
+    }
+
     // MARK: Fingerprints
 
     private var fpCache: [String: [UInt32]] = [:]
