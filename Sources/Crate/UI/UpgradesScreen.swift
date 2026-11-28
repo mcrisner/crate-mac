@@ -55,6 +55,19 @@ struct UpgradesScreen: View {
         }
     }
 
+    private var listed: [UpgradeCandidate] { scanner.candidates.filter { $0.status != .ignored } }
+
+    /// Running totals: "12 found · 9 replaced · 1 skipped · 2 waiting".
+    private var totals: String {
+        let replaced = listed.filter { $0.status == .replaced }.count
+        let failed = listed.filter { $0.status == .failed }.count
+        var parts = ["\(listed.count) found"]
+        if replaced > 0 { parts.append("\(replaced) replaced") }
+        if failed > 0 { parts.append("\(failed) skipped") }
+        if pendingCount > 0 { parts.append("\(pendingCount) waiting") }
+        return parts.joined(separator: " · ")
+    }
+
     private var pendingCount: Int { scanner.candidates.filter { $0.status == .found }.count }
 
     private var header: some View {
@@ -69,12 +82,12 @@ struct UpgradesScreen: View {
                     Text("Replaced files' originals are in the Trash. In rekordbox, re-import the library folder to pick up the new files.")
                         .font(.callout).foregroundStyle(.secondary)
                 } else if scanner.scanning {
-                    Text("Scanned \(scanner.scanned) of \(scanner.total) · \(scanner.found.count) upgrades found")
+                    Text("Scanned \(scanner.scanned) of \(scanner.total) · \(totals)")
                         .font(.headline).monospacedDigit()
                     if let cur = scanner.current { Text(cur).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                     ProgressView(value: Double(scanner.scanned), total: Double(max(scanner.total, 1)))
                 } else {
-                    Text(scanner.found.isEmpty ? "Find better versions of tracks you have" : "\(scanner.found.count) upgrades available")
+                    Text(listed.isEmpty ? "Find better versions of tracks you have" : totals)
                         .font(.headline)
                     Text(scanner.lastScan.map { "Last scan \($0.formatted(date: .abbreviated, time: .shortened)). One file every 2 s so SoundCloud doesn't rate-limit; a full scan of ~500 files takes about 30 minutes and picks up where it stopped." }
                          ?? "Checks one file every 2 s so SoundCloud doesn't rate-limit. A full scan of ~500 files takes about 30 minutes and can be stopped and resumed.")
