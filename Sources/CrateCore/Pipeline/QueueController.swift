@@ -715,7 +715,17 @@ extension QueueController {
         case .rateLimited:
             rateLimited(item, seconds: nil)
         case .noMatch, .other:
-            guard let meta = item.metadata else { fail(item, error.localizedDescription, step: 1); return }
+            guard item.metadata != nil else { fail(item, error.localizedDescription, step: 1); return }
+            await findSources(item)
+        }
+        saveAttention()
+    }
+
+    /// Steps 3–4: YouTube candidates (closest length first) and song.link
+    /// alternatives. Also runs for items restored without candidates.
+    public func findSources(_ item: QueueItem) async {
+        guard let meta = item.metadata else { return }
+        do {
             item.stage = .resolving
             item.message = "Looking for other sources…"
             item.failureStep = max(item.failureStep ?? 0, 3)
@@ -822,6 +832,9 @@ extension QueueController {
             item.failureStep = s.failureStep
             item.log = s.log + ["(restored from last session)"]
             if let c = s.candidates, !c.isEmpty { item.decision = .pickCandidate(c) }
+            else if (s.failureStep ?? 0) >= 3, s.metadata != nil {
+                Task { await self.findSources(item) }
+            }
             items.append(item)
         }
     }

@@ -469,7 +469,11 @@ struct RecoveryPanel: View {
                         .controlSize(.small)
                     }
                     if let d = item.metadata?.duration {
-                        Text("The original is \(Self.time(d)).").font(.caption).foregroundStyle(.secondary)
+                        Text("The original is \(Self.time(d)). Closest length is listed first.").font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if item.metadata != nil {
+                    Button { Task { await controller.findSources(item) } } label: {
+                        Label("Search YouTube for Sources", systemImage: "magnifyingglass")
                     }
                 }
                 HStack {

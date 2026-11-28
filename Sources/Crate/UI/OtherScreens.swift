@@ -18,15 +18,25 @@ struct AttentionScreen: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title).font(.headline).lineLimit(1)
                                 Text(item.subtitle).foregroundStyle(.secondary).lineLimit(1)
-                                Text(item.message ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                                Text(item.message ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                                 if let step = item.failureStep { Text("Step \(step) of 6").font(.caption2).foregroundStyle(.tertiary) }
                             }
                             Spacer()
-                            Button("Retry") { controller.retry(item, clearOverride: true) }
-                            Button("Search Bandcamp") { open(search: "https://bandcamp.com/search?q=", item) }
-                            Button("Search Beatport") { open(search: "https://www.beatport.com/search?q=", item) }
+                            if case .pickCandidate(let c)? = item.decision {
+                                Pill(text: "\(c.count) sources", symbol: "list.bullet", tint: .accentColor)
+                            }
+                            Menu {
+                                Button("Retry") { controller.retry(item, clearOverride: true) }
+                                Button("Search YouTube for Sources") { Task { await controller.findSources(item) } }
+                                Divider()
+                                Button("Search Bandcamp") { open(search: "https://bandcamp.com/search?q=", item) }
+                                Button("Search Beatport") { open(search: "https://www.beatport.com/search?q=", item) }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
                         }
-                        .controlSize(.small)
                         .padding(.vertical, 4)
                         .contextMenu { ItemActions(item: item) }
                         .tag(item.id)
