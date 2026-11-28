@@ -115,8 +115,12 @@ public enum AppleMusicResolver {
 
     /// Same track on Spotify via song.link (no key needed at low volume).
     static func spotifyMatch(for url: URL, log: @escaping @Sendable (String) -> Void) async -> String? {
+        guard let key = Keychain.get("odesli-api-key"), !key.isEmpty else {
+            log("No song.link API key; spotDL will search by artist and title")
+            return nil
+        }
         var c = URLComponents(string: "https://api.song.link/v1-alpha.1/links")!
-        c.queryItems = [URLQueryItem(name: "url", value: url.absoluteString), URLQueryItem(name: "songIfSingle", value: "true")]
+        c.queryItems = [URLQueryItem(name: "url", value: url.absoluteString), URLQueryItem(name: "songIfSingle", value: "true"), URLQueryItem(name: "key", value: key)]
         var req = URLRequest(url: c.url!)
         req.timeoutInterval = 12
         guard let (data, resp) = try? await URLSession.shared.data(for: req),

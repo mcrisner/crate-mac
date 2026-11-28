@@ -19,9 +19,10 @@ struct AttentionScreen: View {
                                 Text(item.title).font(.headline).lineLimit(1)
                                 Text(item.subtitle).foregroundStyle(.secondary).lineLimit(1)
                                 Text(item.message ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                                if let step = item.failureStep { Text("Step \(step) of 6").font(.caption2).foregroundStyle(.tertiary) }
                             }
                             Spacer()
-                            Button("Retry") { controller.retry(item) }
+                            Button("Retry") { controller.retry(item, clearOverride: true) }
                             Button("Search Bandcamp") { open(search: "https://bandcamp.com/search?q=", item) }
                             Button("Search Beatport") { open(search: "https://www.beatport.com/search?q=", item) }
                         }
@@ -36,6 +37,13 @@ struct AttentionScreen: View {
         }
         .navigationTitle("Needs attention")
         .toolbar {
+            Button {
+                Task { await controller.updateEngines() }
+            } label: {
+                Label(controller.updatingEngines ? "Updating…" : "Update Engines", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(controller.updatingEngines)
+            .help("Upgrade spotDL, scdl and yt-dlp in Crate's environment")
             Button { copy(exportText) } label: { Label("Copy as Text", systemImage: "doc.on.doc") }
                 .disabled(controller.attentionItems.isEmpty)
                 .help("Copy this list as plain text")
@@ -174,6 +182,10 @@ struct SettingsView: View {
     @State private var concurrency = AppSettings.concurrency
     @State private var opus = AppSettings.opusFallback
     @State private var tolerance = AppSettings.durationTolerance
+    @State private var clientID = Keychain.get("spotify-client-id") ?? ""
+    @State private var clientSecret = Keychain.get("spotify-client-secret") ?? ""
+    @State private var odesliKey = Keychain.get("odesli-api-key") ?? ""
+    @State private var saved = false
 
     var body: some View {
         Form {
@@ -208,8 +220,31 @@ struct SettingsView: View {
                 Stepper("Simultaneous downloads: \(concurrency)", value: $concurrency, in: 1...6)
                     .onChange(of: concurrency) { _, v in AppSettings.concurrency = v }
             }
-            Section("Spotify") {
-                Text("Developer app credentials (stored in the Keychain) arrive in Phase 3.").foregroundStyle(.secondary)
+            Section {
+                TextField("Client ID", text: $clientID)
+                SecureField("Client secret", text: $clientSecret)
+                HStack {
+                    Spacer()
+                    Button("Save to Keychain") {
+                        Keychain.set("spotify-client-id", clientID.trimmingCharacters(in: .whitespaces))
+                        Keychain.set("spotify-client-secret", clientSecret.trimmingCharacters(in: .whitespaces))
+                        saved = true
+                    }
+                }
+                if saved { Text("Saved.").font(.caption).foregroundStyle(.secondary) }
+            } header: {
+                Text("Spotify developer app")
+            } footer: {
+                Text("Only used when spotDL's default mode can't read a link. Stored in your Keychain.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                SecureField("song.link API key (optional)", text: $odesliKey)
+                    .onSubmit { Keychain.set("odesli-api-key", odesliKey) }
+                    .onChange(of: odesliKey) { _, v in Keychain.set("odesli-api-key", v) }
+            } header: {
+                Text("Cross-platform lookup")
+            } footer: {
+                Text("song.link works without a key at low volume.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

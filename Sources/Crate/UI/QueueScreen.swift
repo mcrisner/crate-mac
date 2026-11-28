@@ -15,6 +15,15 @@ struct QueueScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let notice = controller.queueNotice {
+                HStack {
+                    Label(notice, systemImage: "hourglass").font(.callout)
+                    Spacer()
+                    Button("Resume Now") { controller.resumeQueueNow() }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(.orange.opacity(0.12))
+            }
             pasteBox
                 .padding(16)
             Divider()
@@ -241,6 +250,14 @@ struct DecisionButtons: View {
                 Button("Discard") { controller.discardStaged(item) }
                 Button("Keep") { controller.keepStaged(item) }.buttonStyle(.borderedProminent)
             }.controlSize(.small)
+        case .betterVersion:
+            HStack(spacing: 6) {
+                Button("Keep Mine") { controller.keepExisting(item) }
+                Button("Add Copy") { controller.addBetterCopy(item) }.buttonStyle(.borderedProminent)
+            }.controlSize(.small)
+            .help("Adding a copy never replaces your file. If you swap it in rekordbox, the new file has a new path and won't carry your cues.")
+        case .pickCandidate(let c):
+            Text("\(c.count) sources to pick from").font(.caption).foregroundStyle(.secondary)
         case nil:
             EmptyView()
         }
@@ -261,7 +278,7 @@ struct ItemActions: View {
             Button("Cancel") { controller.cancel(item) }
         }
         if item.stage == .needsAttention || item.stage == .cancelled {
-            Button("Retry") { controller.retry(item) }
+            Button("Retry") { controller.retry(item, clearOverride: true) }
         }
         if let path = item.finalPath ?? item.existingFile.map({ URL(fileURLWithPath: $0.path) }) {
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([path]) }
@@ -343,6 +360,20 @@ struct ItemInspector: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            if case .betterVersion(let existing, _, let newBadge)? = item.decision {
+                GroupBox("Better version available") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("New: \(newBadge)").font(.callout)
+                        Text("Yours: \(URL(fileURLWithPath: existing.path).lastPathComponent)").font(.callout).lineLimit(1).truncationMode(.middle)
+                        Label("Crate never replaces your file. If you add the copy and switch to it in rekordbox, it's a new file path, so its cues, loops, and analysis won't carry over.", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange)
+                        DecisionButtons(item: item)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if item.stage == .needsAttention {
+                RecoveryPanel(item: item)
+            }
             HStack {
                 Button("Copy Diagnostics") { copy(item.diagnostics) }
                 if let path = item.finalPath ?? item.existingFile.map({ URL(fileURLWithPath: $0.path) }) {
@@ -387,4 +418,56 @@ struct BatchHeader: View {
         }
         .padding(.vertical, 4)
     }
+}
+
+/// Steps 3–5 for an item that needs attention: candidates from YouTube and
+/// song.link, plus any pasted link. The original metadata is always kept.
+struct RecoveryPanel: View {
+    @Environment(QueueController.self) private var controller
+    let item: QueueItem
+    @State private var pasted = ""
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                if let step = item.failureStep {
+                    Text("Reached step \(step) of 6 in failure handling").font(.caption).foregroundStyle(.secondary)
+                }
+                if case .pickCandidate(let candidates)? = item.decision {
+                    ForEach(candidates) { c in
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(c.title).lineLimit(1)
+                                Text([c.origin, c.channel, c.duration.map(Self.time)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Button("Open") { if let u = URL(string: c.url) { NSWorkspace.shared.open(u) } }
+                            Button("Use") { controller.useSource(c.url, for: item) }.buttonStyle(.borderedProminent)
+                        }
+                        .controlSize(.small)
+                    }
+                    if let d = item.metadata?.duration {
+                        Text("The original is \(Self.time(d)).").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    TextField("Paste any link to use instead", text: $pasted)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(use)
+                    Button("Use Link", action: use).disabled(pasted.isEmpty)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Text("Find another source")
+        }
+    }
+
+    private func use() {
+        controller.useSource(pasted, for: item)
+        pasted = ""
+    }
+
+    static func time(_ d: Double) -> String { String(format: "%d:%02d", Int(d) / 60, Int(d) % 60) }
 }

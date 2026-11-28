@@ -37,7 +37,7 @@ public enum Downloaders {
 
     /// spotDL: M4A, no bitrate conversion (stream copy), optional YT Music
     /// Premium cookies for 256 kbps AAC.
-    public static func spotdl(_ meta: TrackMetadata, query: String? = nil, into dir: URL, handle: ProcessHandle?,
+    public static func spotdl(_ meta: TrackMetadata, query: String? = nil, providers: [String]? = nil, into dir: URL, handle: ProcessHandle?,
                               progress: @escaping @Sendable (Double) -> Void, log: @escaping @Sendable (String) -> Void) async throws -> DownloadResult {
         var target = query ?? meta.sourceURL
         if query == nil, let json = meta.spotdlJSON {
@@ -60,6 +60,7 @@ public enum Downloaders {
             "--max-retries", "2",
         ]
         if let ffmpeg = Paths.tool("ffmpeg") { args += ["--ffmpeg", ffmpeg] }
+        if let providers { args += ["--audio"] + providers }
         if let cookies = AppSettings.cookiesFile, FileManager.default.fileExists(atPath: cookies.path) {
             args += ["--cookie-file", cookies.path]
         }

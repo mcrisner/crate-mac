@@ -82,12 +82,28 @@ public enum SpotifyResolver {
     public static func resolve(_ link: DetectedLink, handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async throws -> [TrackMetadata] {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("crate-\(UUID().uuidString).spotdl")
         defer { try? FileManager.default.removeItem(at: tmp) }
-        var args = ["save", link.url.absoluteString, "--save-file", tmp.path, "--log-level", "INFO", "--simple-tui", "--max-retries", "2"]
-        args += SpotdlOptions.authArgs()
-        let r = try await ProcessRunner.run(Paths.spotdl.path, args, handle: handle) { line, _ in log(line) }
+        func attempt(official: Bool) async throws -> ProcessResult {
+            try? FileManager.default.removeItem(at: tmp)
+            var args = ["save", link.url.absoluteString, "--save-file", tmp.path, "--log-level", "INFO", "--simple-tui", "--max-retries", "2"]
+            args += SpotdlOptions.authArgs(official: official)
+            return try await ProcessRunner.run(Paths.spotdl.path, args, handle: handle) { line, _ in log(line) }
+        }
+        var r = try await attempt(official: false)
         if let rl = Spotify429.parse(r.combined), !FileManager.default.fileExists(atPath: tmp.path) { throw rl }
+        if !(r.succeeded && FileManager.default.fileExists(atPath: tmp.path)) && SpotdlOptions.hasCredentials {
+            // Default mode couldn't read it: fall back to the official API with your developer app.
+            log("spotDL's default mode failed; retrying with the official Spotify API")
+            r = try await attempt(official: true)
+            if let rl = Spotify429.parse(r.combined), !FileManager.default.fileExists(atPath: tmp.path) { throw rl }
+        }
         guard r.succeeded, let data = try? Data(contentsOf: tmp) else {
-            throw ResolveError.engine("spotDL could not read this link.\n" + r.combined.split(separator: "\n").suffix(5).joined(separator: "\n"))
+            var msg = "spotDL could not read this link."
+            if link.kind == .playlist {
+                msg += SpotdlOptions.hasCredentials
+                    ? " The official API only returns playlists you own or collaborate on: save a copy of this playlist to your Spotify library, then retry with the copy's link."
+                    : " Add your Spotify developer app in Settings so Crate can fall back to the official API."
+            }
+            throw ResolveError.engine(msg + "\n" + r.combined.split(separator: "\n").suffix(5).joined(separator: "\n"))
         }
         guard let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]], !arr.isEmpty else {
             throw ResolveError.notFound("spotDL returned no tracks for this link.")
@@ -176,6 +192,14 @@ public enum SoundCloudResolver {
 
 /// Shared spotDL arguments.
 public enum SpotdlOptions {
-    /// Phase 3 adds the official-API fallback with Keychain credentials.
-    static func authArgs() -> [String] { [] }
+    public static var hasCredentials: Bool {
+        !(Keychain.get("spotify-client-id") ?? "").isEmpty && !(Keychain.get("spotify-client-secret") ?? "").isEmpty
+    }
+
+    /// Default mode needs no credentials. The official API uses the client
+    /// ID and secret from the Keychain.
+    static func authArgs(official: Bool = false) -> [String] {
+        guard official, let id = Keychain.get("spotify-client-id"), let secret = Keychain.get("spotify-client-secret") else { return [] }
+        return ["--use-official-api", "--client-id", id, "--client-secret", secret]
+    }
 }

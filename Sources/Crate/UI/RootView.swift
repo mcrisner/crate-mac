@@ -24,7 +24,7 @@ struct RootView: View {
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
             .safeAreaInset(edge: .bottom) {
-                Text(controller.indexStatus)
+                Text([controller.indexStatus, controller.fingerprintStatus].compactMap { $0 }.joined(separator: "\n"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)

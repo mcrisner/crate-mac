@@ -128,6 +128,7 @@ public actor LibraryIndex {
     }
 
     private func delete(_ path: String) {
+        fpCache[path] = nil
         run("DELETE FROM files WHERE path=?", [path])
         run("DELETE FROM urls WHERE path=?", [path])
         run("DELETE FROM names WHERE path=?", [path])
@@ -179,6 +180,46 @@ public actor LibraryIndex {
             return .ambiguous(sorted, reason: "Same artist and title, different length")
         }
         return .ambiguous(sorted, reason: "Same artist and title (source has no duration)")
+    }
+
+    // MARK: Fingerprints
+
+    private var fpCache: [String: [UInt32]] = [:]
+
+    public func pathsMissingFingerprint() -> [String] {
+        var out: [String] = []
+        query("SELECT path FROM files WHERE fingerprint IS NULL ORDER BY path") { out.append(String(cString: sqlite3_column_text($0, 0))) }
+        return out
+    }
+
+    public func setFingerprint(_ path: String, _ fp: [UInt32]) {
+        // An empty marker means "tried, no fingerprint" so it isn't retried forever.
+        run("UPDATE files SET fingerprint=? WHERE path=?", [fp.isEmpty ? "" : Fingerprint.encode(fp), path])
+        fpCache[path] = fp
+    }
+
+    /// Best fingerprint match in the library for a new file.
+    public func fingerprintMatch(_ fp: [UInt32], duration: Double?) -> (IndexedFile, Double)? {
+        var rows: [IndexedFile] = []
+        query("SELECT path,title,artist,isrc,duration,codec,bitrate,fingerprint FROM files WHERE fingerprint IS NOT NULL AND fingerprint != ''") { rows.append(Self.row($0)) }
+        var best: (IndexedFile, Double)?
+        for f in rows {
+            // Cheap pre-filter: lengths must be close before comparing audio.
+            if let a = duration, let b = f.duration, abs(a - b) > max(5, 0.03 * max(a, b)) { continue }
+            let other = fpCache[f.path] ?? Fingerprint.decode(f.fingerprint ?? "")
+            fpCache[f.path] = other
+            let sim = Fingerprint.similarity(fp, other)
+            if Fingerprint.isSameRecording(similarity: sim, durationA: duration, durationB: f.duration), sim > (best?.1 ?? 0) {
+                best = (f, sim)
+            }
+        }
+        return best
+    }
+
+    public func fingerprintedCount() -> Int {
+        var n = 0
+        query("SELECT COUNT(*) FROM files WHERE fingerprint IS NOT NULL AND fingerprint != ''") { n = Int(sqlite3_column_int($0, 0)) }
+        return n
     }
 
     // MARK: SQLite helpers

@@ -30,6 +30,10 @@ public enum PendingDecision: Sendable {
     case differentLength(existing: [IndexedFile])
     /// The download finished but failed a check (length off, etc.).
     case verification(issue: String, staged: URL)
+    /// Same audio as a library file, but the new copy is clearly better.
+    case betterVersion(existing: IndexedFile, staged: URL, newBadge: String)
+    /// No good automatic match: pick a candidate or paste a link.
+    case pickCandidate([Candidate])
 }
 
 @MainActor
@@ -56,6 +60,10 @@ public final class QueueItem: Identifiable {
     var handle: ProcessHandle?
     var task: Task<Void, Never>?
     var skipDedupe = false
+    var fingerprint: [UInt32]?
+    /// Audio URL to download instead of the engine's own match (a picked
+    /// candidate or a pasted override). Metadata still comes from the link.
+    public internal(set) var overrideURL: String?
     /// Album/playlist this track belongs to, and its position in it.
     public internal(set) var batchID: UUID?
     public internal(set) var position: Int?

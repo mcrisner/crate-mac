@@ -5,7 +5,11 @@ import CrateCore
 // Uses the same settings, index, staging, and library as the app.
 @MainActor
 func main() async {
-    let text = CommandLine.arguments.dropFirst().joined(separator: "\n")
+    setvbuf(stdout, nil, _IOLBF, 0)
+    let args = Array(CommandLine.arguments.dropFirst())
+    let pickFirst = args.contains("--pick-first")
+    let text = args.filter { !$0.hasPrefix("--") }.joined(separator: "\n")
+    var picked = Set<UUID>()
     let c = QueueController()
     await c.bootstrap()
     guard c.ready else {
@@ -19,6 +23,15 @@ func main() async {
             let n = printed[item.id] ?? 0
             for line in item.log.dropFirst(n) { print("[\(item.link.source.label)] \(line)") }
             printed[item.id] = item.log.count
+        }
+        if pickFirst {
+            for item in c.items where !picked.contains(item.id) {
+                if case .pickCandidate(let cands)? = item.decision, let first = cands.first {
+                    picked.insert(item.id)
+                    print("[cli] picking candidate: \(first.title) (\(first.url))")
+                    c.useSource(first.url, for: item)
+                }
+            }
         }
         let busy = c.items.contains { $0.stage == .queued || $0.stage.isActive }
         let pendingBatch = c.batches.contains { $0.summary == nil }
