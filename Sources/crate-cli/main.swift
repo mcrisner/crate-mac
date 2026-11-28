@@ -52,6 +52,17 @@ func main() async {
         }
         return
     }
+    if let i = args.firstIndex(of: "--sc-search"), i + 1 < args.count {
+        do {
+            let r = try await SoundCloudSearch.search(args[i + 1])
+            for t in r.tracks.prefix(5) { print("track \(t.displayArtist) – \(t.title) \(Int(t.duration ?? 0))s \(t.sourceURL)") }
+            for s in r.sets.prefix(4) { print("set \(s.id) \(s.title) · \(s.subtitle) · \(s.trackCount)") }
+            for u in r.users { print("user \(u.id) \(u.title) \(u.subtitle)") }
+            if let s = r.sets.first { let t = try await SoundCloudSearch.tracks(of: s); print("set tracks: \(t.count): " + t.prefix(3).map(\.title).joined(separator: ", ")) }
+            if let u = r.users.first { let t = try await SoundCloudSearch.tracks(of: u); print("user tracks: \(t.count)") }
+        } catch { print("ERR \(error.localizedDescription)") }
+        return
+    }
     if args.contains("--preview") {
         for l in LinkDetector.detect(in: text) {
             let t0 = Date()

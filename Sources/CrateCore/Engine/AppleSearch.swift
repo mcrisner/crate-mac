@@ -14,6 +14,11 @@ public enum AppleSearch {
         public let url: URL
     }
 
+    public static func ref(_ a: Album) -> CollectionRef {
+        CollectionRef(id: String(a.id), kind: .appleAlbum, title: a.title, subtitle: a.artist, year: a.year,
+                      trackCount: a.trackCount, artworkURL: a.artworkURL, url: a.url)
+    }
+
     public struct Artist: Identifiable, Hashable, Sendable {
         public let id: Int
         public let name: String

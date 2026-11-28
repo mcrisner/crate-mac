@@ -865,7 +865,7 @@ extension QueueController {
     /// Queues tracks picked in Search. They are already resolved, so they
     /// skip straight to the library check. Two or more tracks from one album
     /// become a batch, which also writes a rekordbox Inbox playlist.
-    public func enqueue(_ tracks: [TrackMetadata], album: AppleSearch.Album? = nil) {
+    public func enqueue(_ tracks: [TrackMetadata], collection: CollectionRef? = nil) {
         guard !tracks.isEmpty else { return }
         var children: [QueueItem] = []
         for (i, meta) in tracks.enumerated() {
@@ -878,8 +878,10 @@ extension QueueController {
             children.append(item)
         }
         guard !children.isEmpty else { lastNotice = "Already queued."; return }
-        if let album, children.count > 1, let link = LinkDetector.parse(album.url.absoluteString) {
-            let title = children.count == album.trackCount ? album.title : "\(album.title) (selection)"
+        if let album = collection, children.count > 1 {
+            let link = LinkDetector.parse(album.url.absoluteString)
+                ?? DetectedLink(url: album.url, source: children[0].link.source, kind: .playlist, platformID: album.id)
+            let title = children.count >= album.trackCount ? album.title : "\(album.title) (selection)"
             let batch = Batch(link: link, title: title, itemIDs: children.map(\.id))
             for c in children { c.batchID = batch.id }
             batches.insert(batch, at: 0)

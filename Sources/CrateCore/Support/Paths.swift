@@ -16,6 +16,7 @@ public enum Paths {
     public static var indexDB: URL { appSupport.appendingPathComponent("library-index.sqlite") }
     public static var tagScript: URL { appSupport.appendingPathComponent("crate_tags.py") }
     public static var saveWrapper: URL { appSupport.appendingPathComponent("crate_spotdl.py") }
+    public static var soundcloudScript: URL { appSupport.appendingPathComponent("crate_sc.py") }
     public static var spotdlArchive: URL { appSupport.appendingPathComponent("spotdl-archive.txt") }
     public static var scdlArchive: URL { appSupport.appendingPathComponent("scdl-archive.txt") }
     public static var history: URL { appSupport.appendingPathComponent("history.json") }

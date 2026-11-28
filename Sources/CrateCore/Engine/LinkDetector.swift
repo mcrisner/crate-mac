@@ -20,6 +20,10 @@ public enum LinkKind: String, Codable, Sendable {
 }
 
 public struct DetectedLink: Hashable, Codable, Sendable {
+    public init(url: URL, source: SourceKind, kind: LinkKind, platformID: String?) {
+        self.url = url; self.source = source; self.kind = kind; self.platformID = platformID
+    }
+
     public let url: URL
     public let source: SourceKind
     public let kind: LinkKind
