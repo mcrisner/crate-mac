@@ -35,6 +35,15 @@ struct SearchScreen: View {
             .navigationDestination(for: CollectionRef.self) { CollectionDetail(ref: $0) }
             .navigationDestination(for: AppleSearch.Artist.self) { ArtistDetail(artist: $0) }
             .toolbar {
+                // Source switch in the toolbar, like the Music app's scope control.
+                ToolbarItem(placement: .principal) {
+                    Picker("Search in", selection: $source) {
+                        ForEach(SearchSource.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
                 if !selectedSongs.isEmpty {
                     Button {
                         controller.enqueue(songs.filter { selectedSongs.contains($0.sourceURL) })
@@ -49,7 +58,7 @@ struct SearchScreen: View {
     }
 
     private var searchField: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.title3).foregroundStyle(.secondary)
                 TextField(source == .apple ? "Songs, artists, albums" : "Tracks, sets, artists on SoundCloud", text: $term)
@@ -63,13 +72,6 @@ struct SearchScreen: View {
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                 }
             }
-            Picker("Source", selection: $source) {
-                ForEach(SearchSource.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 320)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(14)
         .glassPanel(cornerRadius: 18)
