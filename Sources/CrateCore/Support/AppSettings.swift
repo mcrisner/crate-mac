@@ -1,0 +1,33 @@
+import Foundation
+
+public enum OpusFallback: String, CaseIterable, Codable, Sendable {
+    case aiff, m4a
+    public var label: String { self == .aiff ? "AIFF (lossless container)" : "M4A (AAC 256 kbps)" }
+}
+
+/// User settings, backed by UserDefaults. Secrets never go here (Keychain only).
+public struct AppSettings: Sendable {
+    private static let d = UserDefaults.standard
+
+    public static var libraryFolder: URL {
+        get { d.string(forKey: "libraryFolder").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? Paths.defaultLibrary }
+        set { d.set(newValue.path, forKey: "libraryFolder") }
+    }
+    public static var cookiesFile: URL? {
+        get { d.string(forKey: "cookiesFile").flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) } }
+        set { d.set(newValue?.path, forKey: "cookiesFile") }
+    }
+    public static var concurrency: Int {
+        get { let v = d.integer(forKey: "concurrency"); return v == 0 ? 2 : v }
+        set { d.set(max(1, min(newValue, 8)), forKey: "concurrency") }
+    }
+    public static var opusFallback: OpusFallback {
+        get { OpusFallback(rawValue: d.string(forKey: "opusFallback") ?? "") ?? .aiff }
+        set { d.set(newValue.rawValue, forKey: "opusFallback") }
+    }
+    /// Seconds within which two same-name tracks count as the same recording.
+    public static var durationTolerance: Double {
+        get { let v = d.double(forKey: "durationTolerance"); return v == 0 ? 2.0 : v }
+        set { d.set(newValue, forKey: "durationTolerance") }
+    }
+}
