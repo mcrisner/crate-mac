@@ -3,7 +3,7 @@ import AppKit
 import CrateCore
 
 enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
-    case queue, search, attention, history
+    case search, queue, attention, history
     var id: String { rawValue }
     var title: String { switch self { case .queue: "Queue"; case .search: "Search"; case .attention: "Needs attention"; case .history: "History" } }
     var symbol: String { switch self { case .queue: "tray.and.arrow.down"; case .search: "magnifyingglass"; case .attention: "exclamationmark.triangle"; case .history: "clock" } }
