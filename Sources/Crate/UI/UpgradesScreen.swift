@@ -6,6 +6,8 @@ struct UpgradesScreen: View {
     @Environment(QueueController.self) private var controller
     @State private var confirming: UpgradeCandidate?
     @State private var confirmingAll = false
+    @State private var confirmingAuto = false
+    @State private var autoReplace = false
 
     private var scanner: UpgradeScanner { controller.upgrades }
 
@@ -28,6 +30,13 @@ struct UpgradesScreen: View {
             }
         }
         .navigationTitle("Upgrades")
+        .onAppear { autoReplace = scanner.autoReplace }
+        .confirmationDialog("Replace files automatically while scanning?", isPresented: $confirmingAuto, titleVisibility: .visible) {
+            Button("Turn On Auto-replace") { autoReplace = true; scanner.autoReplace = true }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Each upgrade the scan finds is checked (same length and same audio fingerprint as yours). If it passes, it replaces your file right away, and your old file goes to the Trash. Every replacement is listed here and logged.\n\nrekordbox: when the file type changes (MP3 to M4A), cues, loops, beat grids and play history on that track won't carry over.")
+        }
         .confirmationDialog("Replace \(pendingCount) files?", isPresented: $confirmingAll, titleVisibility: .visible) {
             Button("Replace \(pendingCount) Files") { scanner.replaceAll() }
             Button("Cancel", role: .cancel) {}
@@ -82,6 +91,12 @@ struct UpgradesScreen: View {
                 .buttonStyle(.borderedProminent)
                 .help("Replace every listed file, with the same checks as Replace")
             }
+            Toggle("Auto-replace", isOn: Binding(get: { autoReplace }, set: { on in
+                if on { confirmingAuto = true } else { autoReplace = false; scanner.autoReplace = false }
+            }))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .help("Replace each upgrade as soon as the scan finds it, with the same checks as Replace")
             if scanner.scanning {
                 Button("Stop Scan") { scanner.stop() }
             } else {

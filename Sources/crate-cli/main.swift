@@ -63,6 +63,13 @@ func main() async {
         } catch { print("ERR \(error.localizedDescription)") }
         return
     }
+    if let i = args.firstIndex(of: "--replace-test"), i + 3 < args.count {
+        let c = UpgradeCandidate(path: args[i + 1], title: "", artist: "", current: "test", currentScore: 0,
+                                 pick: QualityScout.Pick(url: args[i + 2], format: args[i + 3], label: "SoundCloud AAC 160", score: 160))
+        do { let dst = try await UpgradeScanner.performReplace(c); print("REPLACED → \(dst.path)") }
+        catch { print("FAILED: \(error.localizedDescription)") }
+        return
+    }
     if args.contains("--preview") {
         for l in LinkDetector.detect(in: text) {
             let t0 = Date()

@@ -16,6 +16,9 @@ public enum QualityScout {
         public let format: String     // yt-dlp format selector
         public let label: String      // "SoundCloud original (WAV)" / "SoundCloud AAC 160"
         public let score: Int
+        public init(url: String, format: String, label: String, score: Int) {
+            self.url = url; self.format = format; self.label = label; self.score = score
+        }
     }
 
     /// Rough quality score: kbps for lossy, 1411 for lossless originals.
