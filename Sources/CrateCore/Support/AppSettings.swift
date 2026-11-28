@@ -25,6 +25,12 @@ public struct AppSettings: Sendable {
         get { OpusFallback(rawValue: d.string(forKey: "opusFallback") ?? "") ?? .aiff }
         set { d.set(newValue.rawValue, forKey: "opusFallback") }
     }
+    /// Check the artist's SoundCloud for a better-sounding upload before
+    /// using spotDL's YouTube Music match.
+    public static var preferBestQuality: Bool {
+        get { d.object(forKey: "preferBestQuality") as? Bool ?? true }
+        set { d.set(newValue, forKey: "preferBestQuality") }
+    }
     /// Seconds within which two same-name tracks count as the same recording.
     public static var durationTolerance: Double {
         get { let v = d.double(forKey: "durationTolerance"); return v == 0 ? 2.0 : v }

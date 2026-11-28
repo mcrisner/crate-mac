@@ -362,7 +362,13 @@ public final class QueueController {
             if let override = item.overrideURL {
                 item.append("Downloading the chosen source: \(override)")
                 result = try await Recovery.downloadURL(override, into: dir, handle: handle, progress: progress, log: log)
+            } else if AppSettings.preferBestQuality, meta.source == .spotify || meta.source == .appleMusic,
+                      let pick = await QualityScout.findBetter(for: meta, handle: handle, log: log),
+                      let r = try? await QualityScout.download(pick, into: dir, handle: handle, progress: progress, log: log) {
+                result = r
             } else {
+                try? FileManager.default.removeItem(at: dir)
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 result = try await acquire(item, meta: meta, dir: dir, handle: handle, progress: progress, log: log)
             }
             item.progress = nil

@@ -17,7 +17,7 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                ForEach(SidebarItem.allCases) { item in
+                ForEach(visibleItems) { item in
                     Label(item.title, systemImage: item.symbol)
                         .badge(badge(for: item))
                         .tag(item)
@@ -59,9 +59,17 @@ struct RootView: View {
             .frame(minWidth: 520, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
         }
         .sheet(isPresented: $showSetup) { SetupView().environment(controller) }
+        .onChange(of: controller.attentionItems.isEmpty) { _, empty in
+            if empty && selection == .attention { selection = .queue }
+        }
         .onChange(of: controller.dependencies.map(\.found)) { _, _ in
             if !controller.missingRequired.isEmpty { showSetup = true }
         }
+    }
+
+    /// Needs attention only appears when something is in it.
+    private var visibleItems: [SidebarItem] {
+        SidebarItem.allCases.filter { $0 != .attention || !controller.attentionItems.isEmpty }
     }
 
     private func badge(for item: SidebarItem) -> Int {

@@ -206,6 +206,7 @@ struct SettingsView: View {
     @State private var concurrency = AppSettings.concurrency
     @State private var opus = AppSettings.opusFallback
     @State private var tolerance = AppSettings.durationTolerance
+    @State private var bestQuality = AppSettings.preferBestQuality
     @State private var clientID = Keychain.get("spotify-client-id") ?? ""
     @State private var clientSecret = Keychain.get("spotify-client-secret") ?? ""
     @State private var odesliKey = Keychain.get("odesli-api-key") ?? ""
@@ -237,6 +238,11 @@ struct SettingsView: View {
                         if !cookies.isEmpty { Button("Clear") { cookies = ""; AppSettings.cookiesFile = nil } }
                     }
                 }
+                Toggle(isOn: $bestQuality) {
+                    Text("Look for higher-quality sources")
+                    Text("Before using YouTube Music (AAC 128, or 256 with cookies), check the artist's own SoundCloud upload for AAC 160 or a downloadable original.")
+                }
+                .onChange(of: bestQuality) { _, v in AppSettings.preferBestQuality = v }
                 Picker("Opus fallback format", selection: $opus) {
                     ForEach(OpusFallback.allCases, id: \.self) { Text($0.label).tag($0) }
                 }

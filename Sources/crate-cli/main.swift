@@ -26,6 +26,15 @@ func main() async {
         }
         return
     }
+    if let i = args.firstIndex(of: "--scout"), i + 1 < args.count {
+        let r = try! await AppleSearch.search(args[i + 1])
+        for m in r.songs.prefix(1) {
+            print("Track: \(m.displayArtist) – \(m.taggedTitle) \(Int(m.duration ?? 0))s")
+            let p = await QualityScout.findBetter(for: m, handle: nil) { print("  " + $0) }
+            print("  pick: \(p.map { "\($0.label) \($0.url) [\($0.format)]" } ?? "none")")
+        }
+        return
+    }
     if args.contains("--preview") {
         for l in LinkDetector.detect(in: text) {
             let t0 = Date()
