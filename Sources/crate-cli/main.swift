@@ -11,6 +11,21 @@ func main() async {
     let text = args.filter { !$0.hasPrefix("--") }.joined(separator: "\n")
     var picked = Set<UUID>()
     let c = QueueController()
+    if let i = args.firstIndex(of: "--search"), i + 1 < args.count {
+        await c.bootstrap()
+        let r = try! await AppleSearch.search(args[i + 1])
+        for m in r.songs.prefix(8) {
+            let st = await c.libraryStatus(m)
+            print("song  \(m.displayArtist) – \(m.taggedTitle) [\(m.album ?? "")] \(Int(m.duration ?? 0))s \(st)".prefix(160))
+        }
+        for a in r.albums.prefix(5) { print("album \(a.id) \(a.artist) – \(a.title) (\(a.year ?? "")) \(a.trackCount)") }
+        for a in r.artists { print("artist \(a.id) \(a.name)") }
+        if let a = r.albums.first {
+            let t = try! await AppleSearch.tracks(ofAlbum: a.id)
+            print("first album tracks: \(t.count): " + t.prefix(4).map { "\($0.trackNumber ?? 0). \($0.title)" }.joined(separator: ", "))
+        }
+        return
+    }
     if args.contains("--dedupe-xml") {
         try? await c.xml.dedupeByName()
         print("rekordbox XML rewritten"); return

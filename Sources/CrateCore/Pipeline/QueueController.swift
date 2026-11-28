@@ -845,3 +845,40 @@ extension QueueController {
         }
     }
 }
+
+// MARK: Search
+
+extension QueueController {
+    /// Queues tracks picked in Search. They are already resolved, so they
+    /// skip straight to the library check. Two or more tracks from one album
+    /// become a batch, which also writes a rekordbox Inbox playlist.
+    public func enqueue(_ tracks: [TrackMetadata], album: AppleSearch.Album? = nil) {
+        guard !tracks.isEmpty else { return }
+        var children: [QueueItem] = []
+        for (i, meta) in tracks.enumerated() {
+            guard let link = LinkDetector.parse(meta.sourceURL) else { continue }
+            if items.contains(where: { $0.metadata?.sourceURL == meta.sourceURL && !$0.stage.isTerminal && $0.stage != .needsAttention }) { continue }
+            let item = QueueItem(link: link)
+            item.metadata = meta
+            item.position = i
+            item.append("Queued from Search")
+            children.append(item)
+        }
+        guard !children.isEmpty else { lastNotice = "Already queued."; return }
+        if let album, children.count > 1, let link = LinkDetector.parse(album.url.absoluteString) {
+            let title = children.count == album.trackCount ? album.title : "\(album.title) (selection)"
+            let batch = Batch(link: link, title: title, itemIDs: children.map(\.id))
+            for c in children { c.batchID = batch.id }
+            batches.insert(batch, at: 0)
+        }
+        items.insert(contentsOf: children, at: 0)
+        lastNotice = children.count == 1 ? "Queued \(children[0].title)" : "Queued \(children.count) tracks"
+        pump()
+    }
+
+    /// Whether a search result is already in the library, without downloading.
+    public func libraryStatus(_ meta: TrackMetadata) async -> DuplicateVerdict {
+        guard ready else { return .unique }
+        return await index.check(meta, tolerance: AppSettings.durationTolerance)
+    }
+}

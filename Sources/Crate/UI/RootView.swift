@@ -3,10 +3,10 @@ import AppKit
 import CrateCore
 
 enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
-    case queue, attention, history
+    case queue, search, attention, history
     var id: String { rawValue }
-    var title: String { switch self { case .queue: "Queue"; case .attention: "Needs attention"; case .history: "History" } }
-    var symbol: String { switch self { case .queue: "tray.and.arrow.down"; case .attention: "exclamationmark.triangle"; case .history: "clock" } }
+    var title: String { switch self { case .queue: "Queue"; case .search: "Search"; case .attention: "Needs attention"; case .history: "History" } }
+    var symbol: String { switch self { case .queue: "tray.and.arrow.down"; case .search: "magnifyingglass"; case .attention: "exclamationmark.triangle"; case .history: "clock" } }
 }
 
 struct RootView: View {
@@ -49,6 +49,7 @@ struct RootView: View {
             Group {
                 switch selection ?? .queue {
                 case .queue: QueueScreen()
+                case .search: SearchScreen()
                 case .attention: AttentionScreen()
                 case .history: HistoryScreen()
                 }
@@ -67,7 +68,7 @@ struct RootView: View {
         switch item {
         case .queue: controller.activeItems.filter { !$0.stage.isTerminal }.count
         case .attention: controller.attentionItems.count
-        case .history: 0
+        case .history, .search: 0
         }
     }
 }
