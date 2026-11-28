@@ -10,6 +10,7 @@ struct QueueScreen: View {
     @State private var lastChangeCount = -1
     @State private var selected: QueueItem.ID?
     @State private var dropTargeted = false
+    @State private var showRekordbox = false
     private let clipboardTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -19,12 +20,25 @@ struct QueueScreen: View {
             Divider()
             if controller.activeItems.isEmpty {
                 ContentUnavailableView("Nothing queued", systemImage: "music.note.list",
-                                       description: Text("Paste a Spotify or SoundCloud track link above."))
+                                       description: Text("Paste Spotify, SoundCloud, or Apple Music links above."))
                     .frame(maxHeight: .infinity)
             } else {
                 List(selection: $selected) {
-                    ForEach(controller.activeItems) { item in
-                        QueueRow(item: item).tag(item.id)
+                    ForEach(controller.batches) { batch in
+                        let members = controller.items(in: batch)
+                        if !members.isEmpty {
+                            Section {
+                                ForEach(members) { item in QueueRow(item: item).tag(item.id) }
+                            } header: {
+                                BatchHeader(batch: batch, members: members)
+                            }
+                        }
+                    }
+                    let singles = controller.activeItems.filter { $0.batchID == nil }
+                    if !singles.isEmpty {
+                        Section(controller.batches.isEmpty ? "" : "Tracks") {
+                            ForEach(singles) { item in QueueRow(item: item).tag(item.id) }
+                        }
                     }
                 }
                 .listStyle(.inset)
@@ -43,6 +57,8 @@ struct QueueScreen: View {
                     NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
                 } label: { Label("Reveal Library", systemImage: "folder") }
                     .help("Show the library folder in Finder")
+                Button { showRekordbox = true } label: { Label("rekordbox", systemImage: "music.note.list") }
+                    .help("How to bring Crate playlists into rekordbox")
             }
         }
         .inspector(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
@@ -51,6 +67,7 @@ struct QueueScreen: View {
                     .inspectorColumnWidth(min: 300, ideal: 360)
             }
         }
+        .sheet(isPresented: $showRekordbox) { RekordboxGuide() }
         .onReceive(clipboardTimer) { _ in checkClipboard() }
         .onAppear { checkClipboard() }
     }
@@ -63,7 +80,7 @@ struct QueueScreen: View {
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 70, maxHeight: 120)
                 if text.isEmpty {
-                    Text("Paste Spotify or SoundCloud links, one per line")
+                    Text("Paste Spotify, SoundCloud, or Apple Music links, one per line")
                         .foregroundStyle(.tertiary)
                         .padding(.leading, 5)
                         .allowsHitTesting(false)
@@ -347,5 +364,27 @@ struct ItemInspector: View {
     private func fmt(_ d: Double?) -> String {
         guard let d else { return "unknown length" }
         return String(format: "%d:%02d", Int(d) / 60, Int(d) % 60)
+    }
+}
+
+struct BatchHeader: View {
+    let batch: Batch
+    let members: [QueueItem]
+
+    var body: some View {
+        let finished = members.filter { $0.stage.isTerminal || $0.stage == .needsAttention || $0.stage == .needsDecision }.count
+        HStack(spacing: 8) {
+            Image(systemName: batch.link.kind == .album ? "square.stack" : "music.note.list")
+            Text(batch.title).font(.headline)
+            Text("· \(batch.link.source.label) \(batch.link.kind.rawValue)").foregroundStyle(.secondary)
+            Spacer()
+            if let s = batch.summary {
+                Text(s).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                Text("\(finished) of \(members.count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                ProgressView(value: Double(finished), total: Double(max(members.count, 1))).frame(width: 80)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

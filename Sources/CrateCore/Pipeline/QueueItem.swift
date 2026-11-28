@@ -56,6 +56,11 @@ public final class QueueItem: Identifiable {
     var handle: ProcessHandle?
     var task: Task<Void, Never>?
     var skipDedupe = false
+    /// Album/playlist this track belongs to, and its position in it.
+    public internal(set) var batchID: UUID?
+    public internal(set) var position: Int?
+    /// Earlier item in the same batch that is the same track.
+    public internal(set) var sameAs: UUID?
 
     init(link: DetectedLink) { self.link = link }
 
@@ -93,6 +98,27 @@ public final class QueueItem: Identifiable {
         s += "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n\n--- Log ---\n"
         s += log.joined(separator: "\n")
         return s
+    }
+}
+
+@MainActor
+@Observable
+public final class Batch: Identifiable {
+    public let id = UUID()
+    public let link: DetectedLink
+    public let title: String
+    public let playlistName: String
+    public internal(set) var itemIDs: [UUID]
+    public internal(set) var summary: String?
+    public internal(set) var notes: [String] = []
+    public internal(set) var xmlWritten = false
+    var notified = false
+
+    init(link: DetectedLink, title: String, itemIDs: [UUID]) {
+        self.link = link
+        self.title = title
+        self.itemIDs = itemIDs
+        self.playlistName = RekordboxXML.playlistName(title)
     }
 }
 

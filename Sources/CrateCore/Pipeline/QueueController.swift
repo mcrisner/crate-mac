@@ -5,6 +5,10 @@ import Observation
 @Observable
 public final class QueueController {
     public private(set) var items: [QueueItem] = []
+    public private(set) var batches: [Batch] = []
+    /// Called once per album/playlist when every track has finished.
+    public var onBatchFinished: ((Batch) -> Void)?
+    public let xml = RekordboxXML()
     public private(set) var history: [HistoryEntry] = []
     public private(set) var dependencies: [DependencyStatus] = []
     public private(set) var libraryCount = 0
@@ -117,6 +121,7 @@ public final class QueueController {
                 await self?.process(item)
                 item.task = nil
                 item.handle = nil
+                await self?.checkBatch(of: item)
                 self?.pump()
             }
         }
@@ -178,13 +183,14 @@ public final class QueueController {
         item.stage = .alreadyInLibrary
         item.append("You chose: skip, already in library")
         record(item)
+        Task { await checkBatch(of: item) }
     }
 
     public func keepStaged(_ item: QueueItem) {
         guard case .verification(_, let staged)? = item.decision, let meta = item.metadata else { return }
         item.decision = nil
         item.append("You chose: keep anyway")
-        Task { await finish(item, file: staged, meta: meta) }
+        Task { await finish(item, file: staged, meta: meta); await checkBatch(of: item) }
     }
 
     public func discardStaged(_ item: QueueItem) {
@@ -193,6 +199,7 @@ public final class QueueController {
         if let m = item.metadata { Downloaders.forget(m) }
         cleanupStaging(item)
         fail(item, "Discarded after verification", step: 1)
+        Task { await checkBatch(of: item) }
     }
 
     // MARK: Pipeline
@@ -224,8 +231,11 @@ public final class QueueController {
         do {
             // 1. Resolve metadata. No audio is touched yet.
             item.stage = .resolving
-            item.append("Resolving \(item.link.url.absoluteString)")
             let resolved: [TrackMetadata]
+            if let pre = item.metadata {
+                resolved = [pre]
+            } else {
+            item.append("Resolving \(item.link.url.absoluteString)")
             switch item.link.source {
             case .spotify: resolved = try await SpotifyResolver.resolve(item.link, handle: handle, log: log)
             case .soundcloud: resolved = try await SoundCloudResolver.resolve(item.link, handle: handle, log: log)
@@ -233,9 +243,12 @@ public final class QueueController {
             default:
                 fail(item, "\(item.link.source.label) links arrive in a later phase.", step: 1); return
             }
-            guard resolved.count == 1, let meta = resolved.first else {
-                fail(item, "Albums and playlists (\(resolved.count) tracks) arrive in Phase 2.", step: 1); return
             }
+            if item.batchID == nil && (item.link.kind.isCollection || resolved.count > 1) {
+                expand(item, into: resolved)
+                return
+            }
+            guard let meta = resolved.first else { fail(item, "No tracks found", step: 1); return }
             item.metadata = meta
             item.append("Resolved: \(meta.displayArtist) – \(meta.taggedTitle) [ISRC \(meta.isrc ?? "none"), \(meta.duration.map { String(format: "%.0f s", $0) } ?? "?")]")
             try Task.checkCancellation()
@@ -245,6 +258,7 @@ public final class QueueController {
             if !item.skipDedupe {
                 if let dup = batchDuplicate(of: item, meta: meta) {
                     item.stage = .alreadyInLibrary
+                    item.sameAs = dup.id
                     item.message = "Same track is earlier in this batch"
                     item.append(item.message!)
                     record(item)
@@ -394,7 +408,7 @@ public final class QueueController {
         let trust = meta.source == .spotify || meta.source == .appleMusic
         let keys = Normalizer.keys(title: meta.title, artists: meta.artists, trustArtists: trust)
         return items.first { other in
-            guard other.id != item.id, let m = other.metadata, other.addedAt < item.addedAt,
+            guard other.id != item.id, let m = other.metadata, isEarlier(other, than: item),
                   [.checkingLibrary, .downloading, .tagging, .verifying, .ready].contains(other.stage) else { return false }
             if let a = m.isrc, a == meta.isrc { return true }
             if m.sourceURL == meta.sourceURL { return true }
@@ -414,5 +428,86 @@ public final class QueueController {
         history.insert(e, at: 0)
         if history.count > 5000 { history.removeLast(history.count - 5000) }
         if let data = try? JSONEncoder().encode(history) { try? data.write(to: Paths.history, options: .atomic) }
+    }
+}
+
+// MARK: Albums and playlists
+
+extension QueueController {
+    /// Replaces a collection link's item with one item per track, in order.
+    fileprivate func expand(_ parent: QueueItem, into tracks: [TrackMetadata]) {
+        let title = tracks.first?.listName ?? tracks.first?.album ?? parent.link.url.lastPathComponent
+        var children: [QueueItem] = []
+        for (i, meta) in tracks.enumerated() {
+            let child = QueueItem(link: parent.link)
+            child.metadata = meta
+            child.position = i
+            child.append("From \(parent.link.kind.rawValue) \"\(title)\" (#\(i + 1) of \(tracks.count))")
+            children.append(child)
+        }
+        let batch = Batch(link: parent.link, title: title, itemIDs: children.map(\.id))
+        batch.notes = parent.log.filter { $0.contains("Warning") || $0.contains("skipped") }
+        for c in children { c.batchID = batch.id }
+        batches.insert(batch, at: 0)
+        let idx = items.firstIndex { $0.id == parent.id } ?? 0
+        items.removeAll { $0.id == parent.id }
+        items.insert(contentsOf: children, at: min(idx, items.count))
+        parent.stage = .cancelled
+        lastNotice = "Queued \(tracks.count) tracks from \"\(title)\""
+    }
+
+    func isEarlier(_ a: QueueItem, than b: QueueItem) -> Bool {
+        if let ba = a.batchID, ba == b.batchID, let pa = a.position, let pb = b.position { return pa < pb }
+        return a.addedAt < b.addedAt
+    }
+
+    public func items(in batch: Batch) -> [QueueItem] {
+        batch.itemIDs.compactMap { id in items.first { $0.id == id } }
+    }
+
+    /// When no track of a batch is still queued or running: write its
+    /// rekordbox playlist (every track that has a file, in order, including
+    /// ones that were already in the library) and report the totals.
+    /// Runs again whenever a later decision changes the outcome.
+    fileprivate func checkBatch(of item: QueueItem) async {
+        guard let bid = item.batchID, let batch = batches.first(where: { $0.id == bid }) else { return }
+        let members = items(in: batch)
+        guard !members.contains(where: { $0.stage == .queued || $0.stage.isActive || $0.task != nil && $0.id != item.id }) else { return }
+
+        var paths: [String] = []
+        for m in members {
+            if let p = path(for: m, members: members) { paths.append(p) }
+        }
+        let done = members.filter { $0.stage == .ready }.count
+        let already = members.filter { $0.stage == .alreadyInLibrary }.count
+        let attention = members.filter { $0.stage == .needsAttention || $0.stage == .needsDecision }.count
+        var summary = "\(done)/\(members.count) done"
+        if already > 0 { summary += ", \(already) already in library" }
+        if attention > 0 { summary += ", \(attention) need\(attention == 1 ? "s" : "") attention" }
+        batch.summary = summary
+
+        if !paths.isEmpty {
+            do {
+                try await xml.upsert(id: batch.id, name: batch.playlistName, paths: paths)
+                batch.xmlWritten = true
+                batch.summary = summary + " · added to rekordbox Inbox as \"\(batch.playlistName)\""
+            } catch {
+                batch.notes.append("Could not write rekordbox XML: \(error.localizedDescription)")
+            }
+        }
+        if !batch.notified {
+            batch.notified = true
+            onBatchFinished?(batch)
+        }
+    }
+
+    /// The library file a batch member ended up pointing at.
+    private func path(for m: QueueItem, members: [QueueItem]) -> String? {
+        if let f = m.finalPath { return f.path }
+        if let e = m.existingFile, m.stage == .alreadyInLibrary { return e.path }
+        if let other = m.sameAs, let o = items.first(where: { $0.id == other }) {
+            return o.finalPath?.path ?? (o.stage == .alreadyInLibrary ? o.existingFile?.path : nil)
+        }
+        return nil
     }
 }

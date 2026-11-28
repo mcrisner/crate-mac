@@ -155,6 +155,11 @@ public struct TagRecord: Codable, Sendable {
     public var isrc: String?
     public var comment: String?
     public var has_art: Bool?
+    public var genre: String?
+    public var date: String?
+    public var track: String?
+    public var disc: String?
+    public var album_artist: String?
     public var urls: [String]?
     public var error: String?
 }

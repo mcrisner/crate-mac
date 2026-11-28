@@ -49,3 +49,15 @@ final class NormalizerTests: XCTestCase {
         XCTAssertEqual(LibraryMover.sanitize("AC/DC - What?: \"Live\""), "AC-DC - What-- -Live-")
     }
 }
+
+final class RekordboxXMLTests: XCTestCase {
+    func testLocationEncoding() {
+        XCTAssertEqual(RekordboxXML.location(for: "/Users/m/Music/library/$uicideboy$ - Avalon (Remix) #1 & Co.mp3"),
+                       "file://localhost/Users/m/Music/library/%24uicideboy%24%20-%20Avalon%20%28Remix%29%20%231%20%26%20Co.mp3")
+        XCTAssertEqual(RekordboxXML.location(for: "/a/Café.m4a"), "file://localhost/a/Caf%C3%A9.m4a")
+    }
+
+    func testEscape() {
+        XCTAssertEqual(RekordboxXML.escape("A & \"B\" <C>"), "A &amp; &quot;B&quot; &lt;C&gt;")
+    }
+}

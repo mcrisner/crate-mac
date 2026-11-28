@@ -6,7 +6,7 @@ import Foundation
 ///   python crate_tags.py read            (paths on stdin, JSON lines out)
 ///   python crate_tags.py write <path>    (JSON tags on stdin)
 enum TagScript {
-    static let version = 3
+    static let version = 4
 
     static func install() throws {
         let header = "# crate_tags v\(version)\n"
@@ -106,10 +106,14 @@ def read(path):
     rec["codec"] = codec_of(f)
     t = f.tags
     title = artist = album = isrc = comment = None
+    genre = date = track = disc = album_artist = None
     has_art = False
     if t is not None:
         if isinstance(f, MP4):
             title = s(t.get("\xa9nam")); artist = s(t.get("\xa9ART")); album = s(t.get("\xa9alb"))
+            genre = s(t.get("\xa9gen")); date = s(t.get("\xa9day")); album_artist = s(t.get("aART"))
+            if t.get("trkn"): track = str(t["trkn"][0][0])
+            if t.get("disk"): disc = str(t["disk"][0][0])
             comment = s(t.get("\xa9cmt"))
             for k in t.keys():
                 if k.lower().endswith(":isrc"):
@@ -118,15 +122,20 @@ def read(path):
         elif isinstance(t, ID3) or hasattr(t, "getall"):
             g = lambda k: s(t.get(k))
             title = g("TIT2"); artist = g("TPE1"); album = g("TALB"); isrc = g("TSRC")
+            genre = g("TCON"); date = g("TDRC"); album_artist = g("TPE2")
+            track = (g("TRCK") or "").split("/")[0] or None; disc = (g("TPOS") or "").split("/")[0] or None
             comms = t.getall("COMM")
             comment = s(comms[0].text) if comms else None
             has_art = bool(t.getall("APIC"))
         else:
             g = lambda k: s(t.get(k))
             title = g("title"); artist = g("artist"); album = g("album"); isrc = g("isrc")
+            genre = g("genre"); date = g("date"); album_artist = g("albumartist")
+            track = (g("tracknumber") or "").split("/")[0] or None; disc = (g("discnumber") or "").split("/")[0] or None
             comment = g("comment") or g("description")
             has_art = bool(getattr(f, "pictures", None))
-    rec.update(title=title, artist=artist, album=album, isrc=isrc, comment=comment, has_art=has_art)
+    rec.update(title=title, artist=artist, album=album, isrc=isrc, comment=comment, has_art=has_art,
+               genre=genre, date=date, track=track, disc=disc, album_artist=album_artist)
     urls = []
     if t is not None:
         for txt in all_text(t):

@@ -39,8 +39,15 @@ public enum Downloaders {
     /// Premium cookies for 256 kbps AAC.
     public static func spotdl(_ meta: TrackMetadata, query: String? = nil, into dir: URL, handle: ProcessHandle?,
                               progress: @escaping @Sendable (Double) -> Void, log: @escaping @Sendable (String) -> Void) async throws -> DownloadResult {
+        var target = query ?? meta.sourceURL
+        if query == nil, let json = meta.spotdlJSON {
+            // Reuse the metadata spotDL already fetched instead of asking Spotify again.
+            let file = dir.appendingPathComponent("song.spotdl")
+            try json.write(to: file, atomically: true, encoding: .utf8)
+            target = file.path
+        }
         var args = [
-            "download", query ?? meta.sourceURL,
+            "download", target,
             "--output", dir.appendingPathComponent("{artists} - {title}.{output-ext}").path,
             "--format", "m4a",
             "--bitrate", "disable",

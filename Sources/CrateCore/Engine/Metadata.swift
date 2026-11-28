@@ -24,6 +24,10 @@ public struct TrackMetadata: Codable, Hashable, Sendable {
     /// Spotify track Crate downloads through when the source has no audio
     /// of its own (Apple Music). Metadata still comes from the source.
     public var matchURL: String?
+    /// spotDL's own JSON for this song, so downloads skip a second Spotify lookup.
+    public var spotdlJSON: String?
+    /// Album or playlist name when this track came from a collection link.
+    public var listName: String?
 
     public var displayArtist: String { artists.joined(separator: ", ") }
 
@@ -112,6 +116,8 @@ public enum SpotifyResolver {
         if let d = j["duration"] as? Double { m.duration = d } else if let d = j["duration"] as? Int { m.duration = Double(d) }
         m.artworkURL = (j["cover_url"] as? String).flatMap(URL.init(string:))
         m.sourceID = j["song_id"] as? String
+        m.listName = (j["list_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if let data = try? JSONSerialization.data(withJSONObject: [j]) { m.spotdlJSON = String(data: data, encoding: .utf8) }
         return m
     }
 }
