@@ -53,6 +53,7 @@ struct QueueScreen: View {
                 .listStyle(.inset)
             }
         }
+        .onDrop(of: [.url, .plainText], isTargeted: $dropTargeted, perform: handleDrop)
         .navigationTitle("Queue")
         .toolbar {
             ToolbarItemGroup {
@@ -81,36 +82,59 @@ struct QueueScreen: View {
         .onAppear { checkClipboard() }
     }
 
+    private var detected: [DetectedLink] { LinkDetector.detect(in: text) }
+
     private var pasteBox: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $text)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 70, maxHeight: 120)
-                if text.isEmpty {
-                    Text("Paste Spotify, SoundCloud, or Apple Music links, one per line")
-                        .foregroundStyle(.tertiary)
-                        .padding(.leading, 5)
-                        .allowsHitTesting(false)
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "link")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $text)
+                        .font(.title3)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 56, maxHeight: 130)
+                    if text.isEmpty {
+                        Text("Paste or drop Spotify, SoundCloud, or Apple Music links")
+                            .font(.title3)
+                            .foregroundStyle(.tertiary)
+                            .padding(.leading, 5)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
-            .padding(10)
-            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: dropTargeted ? 2 : 1))
-            .onDrop(of: [.url, .plainText], isTargeted: $dropTargeted, perform: handleDrop)
-
-            HStack {
-                if let notice = controller.lastNotice {
-                    Text(notice).font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                let links = detected
+                if !links.isEmpty {
+                    ForEach(Array(Set(links.map(\.source))).sorted { $0.rawValue < $1.rawValue }, id: \.self) { src in
+                        Pill(text: "\(links.filter { $0.source == src }.count) \(src.label)", symbol: src.symbol, tint: src.tint)
+                    }
+                } else if let notice = controller.lastNotice {
+                    Text(notice).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
-                Button("Add to Queue") { submit() }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !controller.ready)
+                if clipboardHasLink && text.isEmpty {
+                    Button { pasteFromClipboard() } label: { Label("Paste from Clipboard", systemImage: "doc.on.clipboard") }
+                        .buttonStyle(.bordered)
+                }
+                Button { submit() } label: {
+                    Text(detected.count > 1 ? "Add \(detected.count) Links" : "Add to Queue")
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .disabled(detected.isEmpty || !controller.ready)
             }
         }
+        .padding(14)
+        .glassPanel(cornerRadius: 18, tint: dropTargeted ? .accentColor : nil)
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.accentColor, lineWidth: 2)
+                .opacity(dropTargeted ? 1 : 0)
+        )
+        .animation(.easeOut(duration: 0.15), value: dropTargeted)
     }
 
     private func submit() {
@@ -151,39 +175,37 @@ struct QueueScreen: View {
 struct QueueRow: View {
     @Environment(QueueController.self) private var controller
     let item: QueueItem
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 12) {
-            ArtworkThumb(url: item.metadata?.artworkURL)
+            ArtworkThumb(url: item.metadata?.artworkURL, size: 42)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.headline).lineLimit(1)
-                Text(item.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                if let msg = item.message, item.stage != .ready {
-                    Text(msg).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(item.subtitle).foregroundStyle(.secondary).lineLimit(1)
+                    if let msg = item.message, item.stage != .ready {
+                        Text("·").foregroundStyle(.tertiary)
+                        Text(msg).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
+                .font(.callout)
                 if !item.flags.isEmpty {
-                    Text(item.flags.joined(separator: " · ")).font(.caption).foregroundStyle(.orange).lineLimit(1)
+                    Label(item.flags.joined(separator: " · "), systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
-            Badge(text: item.link.source.label, symbol: sourceSymbol)
             if let p = item.probe {
-                Badge(text: p.badge, symbol: p.isLossless ? "waveform" : "waveform.path", tint: (p.kbps ?? 999) < 128 && !p.isLossless ? .orange : .secondary)
+                Pill(text: p.badge, symbol: p.isLossless ? "waveform" : nil,
+                     tint: (p.kbps ?? 999) < 120 && !p.isLossless ? .orange : .secondary)
             }
-            StageView(item: item).frame(width: 150, alignment: .trailing)
+            Pill(text: item.link.source.label, symbol: item.link.source.symbol, tint: item.link.source.tint)
+            StageView(item: item).frame(minWidth: 140, alignment: .trailing)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
         .contextMenu { ItemActions(item: item) }
-    }
-
-    private var sourceSymbol: String {
-        switch item.link.source {
-        case .spotify: "dot.radiowaves.left.and.right"
-        case .soundcloud: "cloud"
-        case .appleMusic: "applelogo"
-        case .youtube: "play.rectangle"
-        case .bandcamp: "music.note.house"
-        }
     }
 }
 
@@ -206,10 +228,9 @@ struct StageView: View {
     }
 
     private var label: some View {
-        HStack(spacing: 5) {
-            if item.stage.isActive && !item.paused { ProgressView().controlSize(.small) }
-            Image(systemName: symbol).foregroundStyle(tint)
-            Text(item.paused ? "Paused" : item.stage.label).font(.callout).foregroundStyle(item.stage.isTerminal ? .secondary : .primary)
+        HStack(spacing: 6) {
+            if item.stage.isActive && !item.paused { ProgressView().controlSize(.mini) }
+            Pill(text: item.paused ? "Paused" : item.stage.label, symbol: symbol, tint: item.paused ? .secondary : item.stage.tint)
         }
     }
 

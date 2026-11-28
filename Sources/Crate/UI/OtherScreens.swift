@@ -70,13 +70,19 @@ struct AttentionScreen: View {
 
 struct HistoryScreen: View {
     @Environment(QueueController.self) private var controller
+    @State private var search = ""
+
+    private var rows: [HistoryEntry] {
+        guard !search.isEmpty else { return controller.history }
+        return controller.history.filter { $0.title.localizedCaseInsensitiveContains(search) || $0.artist.localizedCaseInsensitiveContains(search) }
+    }
 
     var body: some View {
         Group {
             if controller.history.isEmpty {
                 ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Finished and skipped tracks are listed here."))
             } else {
-                Table(controller.history) {
+                Table(rows) {
                     TableColumn("Title") { e in Text(e.title).lineLimit(1) }
                     TableColumn("Artist") { e in Text(e.artist).lineLimit(1) }
                     TableColumn("Source") { e in Text(e.source.label) }.width(90)
@@ -92,6 +98,7 @@ struct HistoryScreen: View {
                 }
             }
         }
+        .searchable(text: $search, prompt: "Search history")
         .navigationTitle("History")
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import CrateCore
 
 enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
@@ -24,11 +25,23 @@ struct RootView: View {
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
             .safeAreaInset(edge: .bottom) {
-                Text([controller.indexStatus, controller.fingerprintStatus].compactMap { $0 }.joined(separator: "\n"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "folder.fill").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(AppSettings.libraryFolder.lastPathComponent).font(.callout.weight(.medium))
+                            Text([controller.indexStatus, controller.fingerprintStatus].compactMap { $0 }.joined(separator: "\n"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Reveal the library folder in Finder")
+                .padding(12)
             }
         } detail: {
             switch selection ?? .queue {
