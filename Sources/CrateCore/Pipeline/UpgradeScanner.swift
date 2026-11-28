@@ -108,6 +108,43 @@ public final class UpgradeScanner {
         }
     }
 
+    public private(set) var replacingAll = false
+    public private(set) var replaceAllProgress: (done: Int, total: Int) = (0, 0)
+    public private(set) var replaceAllSummary: String?
+    private var replaceAllTask: Task<Void, Never>?
+
+    /// Replace All: the same checks as Replace, one file at a time with a
+    /// pause between downloads. Files that fail a check are left untouched.
+    public func replaceAll() {
+        guard !replacingAll else { return }
+        let todo = candidates.filter { $0.status == .found }
+        guard !todo.isEmpty else { return }
+        replacingAll = true
+        replaceAllSummary = nil
+        replaceAllProgress = (0, todo.count)
+        replaceAllTask = Task { [weak self] in
+            guard let self else { return }
+            for c in todo {
+                if Task.isCancelled { break }
+                await self.replace(c)
+                self.replaceAllProgress.done += 1
+                try? await Task.sleep(for: .seconds(Self.pause))
+            }
+            let paths = Set(todo.map(\.path))
+            let mine = self.candidates.filter { paths.contains($0.path) }
+            let replaced = mine.filter { $0.status == .replaced }.count
+            let failed = mine.filter { $0.status == .failed }.count
+            let notRun = mine.filter { $0.status == .found }.count
+            var s = "Replaced \(replaced) of \(todo.count)"
+            if failed > 0 { s += " · \(failed) skipped (failed a check; your files are unchanged)" }
+            if notRun > 0 { s += " · \(notRun) not run (stopped)" }
+            self.replaceAllSummary = s
+            self.replacingAll = false
+        }
+    }
+
+    public func stopReplaceAll() { replaceAllTask?.cancel() }
+
     public func ignore(_ c: UpgradeCandidate) {
         update(c.path) { $0.status = .ignored }
     }

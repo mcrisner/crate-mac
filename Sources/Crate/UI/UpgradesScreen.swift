@@ -5,6 +5,7 @@ import CrateCore
 struct UpgradesScreen: View {
     @Environment(QueueController.self) private var controller
     @State private var confirming: UpgradeCandidate?
+    @State private var confirmingAll = false
 
     private var scanner: UpgradeScanner { controller.upgrades }
 
@@ -27,6 +28,23 @@ struct UpgradesScreen: View {
             }
         }
         .navigationTitle("Upgrades")
+        .toolbar {
+            if scanner.replacingAll {
+                Button("Stop Replacing") { scanner.stopReplaceAll() }
+            } else {
+                Button { confirmingAll = true } label: {
+                    Label("Replace All (\(pendingCount))", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(pendingCount == 0 || scanner.scanning)
+                .help("Replace every listed file, with the same checks as Replace")
+            }
+        }
+        .confirmationDialog("Replace \(pendingCount) files?", isPresented: $confirmingAll, titleVisibility: .visible) {
+            Button("Replace \(pendingCount) Files") { scanner.replaceAll() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Each file is checked first (same length and same audio fingerprint as yours). Files that pass get your tags and artwork, and the old file goes to the Trash. Files that fail a check are left alone.\n\nrekordbox: when the file type changes (MP3 to M4A), it's a new file path, so cues, loops, beat grids and play history on those tracks won't carry over.")
+        }
         .confirmationDialog("Replace this file?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
             if let c = confirming {
                 Button("Replace with \(c.pick.label)") { Task { await scanner.replace(c) } }
@@ -39,10 +57,20 @@ struct UpgradesScreen: View {
         }
     }
 
+    private var pendingCount: Int { scanner.candidates.filter { $0.status == .found }.count }
+
     private var header: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                if scanner.scanning {
+                if scanner.replacingAll {
+                    Text("Replacing \(scanner.replaceAllProgress.done + 1 > scanner.replaceAllProgress.total ? scanner.replaceAllProgress.total : scanner.replaceAllProgress.done + 1) of \(scanner.replaceAllProgress.total)…")
+                        .font(.headline).monospacedDigit()
+                    ProgressView(value: Double(scanner.replaceAllProgress.done), total: Double(max(scanner.replaceAllProgress.total, 1)))
+                } else if let summary = scanner.replaceAllSummary, !scanner.scanning {
+                    Text(summary).font(.headline)
+                    Text("Replaced files' originals are in the Trash. In rekordbox, re-import the library folder to pick up the new files.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else if scanner.scanning {
                     Text("Scanned \(scanner.scanned) of \(scanner.total) · \(scanner.found.count) upgrades found")
                         .font(.headline).monospacedDigit()
                     if let cur = scanner.current { Text(cur).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
