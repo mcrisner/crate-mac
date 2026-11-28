@@ -27,11 +27,21 @@ public actor RekordboxXML {
 
     /// Adds or replaces the playlist for a batch, then rewrites the XML.
     public func upsert(id: UUID, name: String, paths: [String]) async throws {
-        if let i = playlists.firstIndex(where: { $0.id == id }) {
+        // Same link queued twice on one day updates the same playlist.
+        if let i = playlists.firstIndex(where: { $0.id == id || $0.name == name }) {
             playlists[i].paths = paths
+            playlists[i].id = id
         } else {
             playlists.append(Playlist(id: id, name: name, paths: paths, created: Date()))
         }
+        try JSONEncoder().encode(playlists).write(to: stateURL, options: .atomic)
+        try await write()
+    }
+
+    /// Drops playlists that share a name, keeping the most recent one.
+    public func dedupeByName() async throws {
+        var seen = Set<String>()
+        playlists = playlists.reversed().filter { seen.insert($0.name).inserted }.reversed()
         try JSONEncoder().encode(playlists).write(to: stateURL, options: .atomic)
         try await write()
     }

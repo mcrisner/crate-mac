@@ -11,6 +11,10 @@ func main() async {
     let text = args.filter { !$0.hasPrefix("--") }.joined(separator: "\n")
     var picked = Set<UUID>()
     let c = QueueController()
+    if args.contains("--dedupe-xml") {
+        try? await c.xml.dedupeByName()
+        print("rekordbox XML rewritten"); return
+    }
     await c.bootstrap()
     guard c.ready else {
         print("Not ready: missing \(c.missingRequired.map(\.id.title))"); exit(1)

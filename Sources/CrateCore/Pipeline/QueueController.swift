@@ -797,12 +797,17 @@ extension QueueController {
         var message: String?
         var failureStep: Int?
         var log: [String]
+        var candidates: [Candidate]?
     }
 
     static var attentionURL: URL { Paths.appSupport.appendingPathComponent("needs-attention.json") }
 
     func saveAttention() {
-        let saved = attentionItems.map { SavedAttention(link: $0.link, metadata: $0.metadata, message: $0.message, failureStep: $0.failureStep, log: Array($0.log.suffix(200))) }
+        let saved = attentionItems.map { i -> SavedAttention in
+            var c: [Candidate]?
+            if case .pickCandidate(let list)? = i.decision { c = list }
+            return SavedAttention(link: i.link, metadata: i.metadata, message: i.message, failureStep: i.failureStep, log: Array(i.log.suffix(200)), candidates: c)
+        }
         if let d = try? JSONEncoder().encode(saved) { try? d.write(to: Self.attentionURL, options: .atomic) }
     }
 
@@ -816,6 +821,7 @@ extension QueueController {
             item.message = s.message
             item.failureStep = s.failureStep
             item.log = s.log + ["(restored from last session)"]
+            if let c = s.candidates, !c.isEmpty { item.decision = .pickCandidate(c) }
             items.append(item)
         }
     }
