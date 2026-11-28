@@ -44,12 +44,14 @@ struct SearchScreen: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                if !selectedSongs.isEmpty {
-                    Button {
-                        controller.enqueue(songs.filter { selectedSongs.contains($0.sourceURL) })
-                        selectedSongs = []
-                    } label: {
-                        Label("Download \(selectedSongs.count) Selected", systemImage: "arrow.down.circle")
+                ToolbarItem(placement: .primaryAction) {
+                    if !selectedSongs.isEmpty {
+                        Button {
+                            controller.enqueue(songs.filter { selectedSongs.contains($0.sourceURL) })
+                            selectedSongs = []
+                        } label: {
+                            Label("Download \(selectedSongs.count) Selected", systemImage: "arrow.down.circle")
+                        }
                     }
                 }
             }
