@@ -289,10 +289,16 @@ public final class QueueController {
                     // "Found 128 songs in my neck hurts (Playlist)" → show it while spotDL reads each song.
                     if let r = line.range(of: #"Found (\d+) songs in (.+?) \("#, options: .regularExpression) {
                         let text = String(line[r]).replacingOccurrences(of: " (", with: "")
-                        Task { @MainActor in item.message = "\(text). Reading track details; large playlists take a few minutes." }
+                        Task { @MainActor in item.message = "\(text). Reading track details…" }
                     }
                 }
-                resolved = try await SpotifyResolver.resolve(item.link, handle: handle, log: resolveLog)
+                resolved = try await SpotifyResolver.resolve(item.link, handle: handle, log: resolveLog) { done, total in
+                    Task { @MainActor in
+                        item.progress = Double(done) / Double(max(total, 1))
+                        item.message = "Reading track details: \(done) of \(total)"
+                    }
+                }
+                item.progress = nil
             case .soundcloud: resolved = try await SoundCloudResolver.resolve(item.link, handle: handle, log: log)
             case .appleMusic: resolved = try await AppleMusicResolver.resolve(item.link, log: log)
             default:

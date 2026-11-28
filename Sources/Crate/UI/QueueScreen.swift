@@ -217,7 +217,7 @@ struct StageView: View {
         switch item.stage {
         case .needsDecision:
             DecisionButtons(item: item)
-        case .downloading:
+        case .downloading, .resolving where item.progress != nil:
             VStack(alignment: .trailing, spacing: 3) {
                 label
                 ProgressView(value: item.progress ?? 0).frame(width: 110)
@@ -424,20 +424,36 @@ struct BatchHeader: View {
     let members: [QueueItem]
 
     var body: some View {
-        let finished = members.filter { $0.stage.isTerminal || $0.stage == .needsAttention || $0.stage == .needsDecision }.count
-        HStack(spacing: 8) {
-            Image(systemName: batch.link.kind == .album ? "square.stack" : "music.note.list")
-            Text(batch.title).font(.headline)
-            Text("· \(batch.link.source.label) \(batch.link.kind.rawValue)").foregroundStyle(.secondary)
-            Spacer()
-            if let s = batch.summary {
-                Text(s).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            } else {
-                Text("\(finished) of \(members.count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                ProgressView(value: Double(finished), total: Double(max(members.count, 1))).frame(width: 80)
+        let done = members.filter { $0.stage == .ready }.count
+        let already = members.filter { $0.stage == .alreadyInLibrary }.count
+        let attention = members.filter { $0.stage == .needsAttention || $0.stage == .needsDecision }.count
+        let working = members.filter { $0.stage.isActive }.count
+        let finished = done + already + attention + members.filter { $0.stage == .cancelled }.count
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: batch.link.kind == .album ? "square.stack.fill" : "music.note.list")
+                    .foregroundStyle(batch.link.source.tint)
+                Text(batch.title).font(.headline)
+                Text("\(batch.link.source.label) \(batch.link.kind.rawValue) · \(members.count) tracks")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                if batch.xmlWritten {
+                    Pill(text: "In rekordbox Inbox", symbol: "checkmark", tint: .green)
+                }
             }
+            HStack(spacing: 6) {
+                if done > 0 { Pill(text: "\(done) downloaded", tint: .green) }
+                if already > 0 { Pill(text: "\(already) already in library") }
+                if working > 0 { Pill(text: "\(working) in progress", tint: .accentColor) }
+                if attention > 0 { Pill(text: "\(attention) need attention", tint: .orange) }
+                Spacer()
+                Text("\(finished) of \(members.count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+            ProgressView(value: Double(finished), total: Double(max(members.count, 1)))
+                .tint(attention > 0 ? .orange : .accentColor)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+        .textCase(nil)
     }
 }
 
@@ -496,3 +512,4 @@ struct RecoveryPanel: View {
 
     static func time(_ d: Double) -> String { String(format: "%d:%02d", Int(d) / 60, Int(d) % 60) }
 }
+

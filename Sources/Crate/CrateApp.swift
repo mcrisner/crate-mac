@@ -17,7 +17,6 @@ struct CrateApp: App {
                     await controller.bootstrap()
                 }
         }
-        .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}
         }

@@ -79,14 +79,35 @@ enum Spotify429 {
 
 public enum SpotifyResolver {
     /// Uses `spotdl save`, which fetches metadata only (no audio).
-    public static func resolve(_ link: DetectedLink, handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async throws -> [TrackMetadata] {
+    /// `progress(done, total)` fires as spotDL reads each track of an album
+    /// or playlist (Crate's wrapper prints a marker per track).
+    public static func resolve(_ link: DetectedLink, handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void,
+                               progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> [TrackMetadata] {
+        try SaveWrapper.install()
+        let counter = LockedBox((done: 0, total: 0))
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("crate-\(UUID().uuidString).spotdl")
         defer { try? FileManager.default.removeItem(at: tmp) }
         func attempt(official: Bool) async throws -> ProcessResult {
             try? FileManager.default.removeItem(at: tmp)
-            var args = ["save", link.url.absoluteString, "--save-file", tmp.path, "--log-level", "INFO", "--simple-tui", "--max-retries", "2"]
+            // Several threads read track details in parallel: a 128-track
+            // playlist takes about a minute instead of seven.
+            var args = [Paths.saveWrapper.path, "save", link.url.absoluteString, "--save-file", tmp.path, "--log-level", "INFO",
+                        "--simple-tui", "--max-retries", "2", "--threads", "6"]
             args += SpotdlOptions.authArgs(official: official)
-            return try await ProcessRunner.run(Paths.spotdl.path, args, handle: handle) { line, _ in log(line) }
+            counter.value = (0, 0)
+            return try await ProcessRunner.run(Paths.python.path, args, handle: handle) { line, _ in
+                if line.hasPrefix("CRATE_RESOLVED") {
+                    var c = counter.value; c.done += 1; counter.value = c
+                    if c.total > 0 { progress?(c.done, c.total) }
+                    return
+                }
+                if let r = line.range(of: #"Found (\d+) songs"#, options: .regularExpression),
+                   let n = Int(line[r].split(separator: " ")[1]) {
+                    var c = counter.value; c.total = n; counter.value = c
+                    progress?(0, n)
+                }
+                log(line)
+            }
         }
         var r = try await attempt(official: false)
         if let rl = Spotify429.parse(r.combined), !FileManager.default.fileExists(atPath: tmp.path) { throw rl }
@@ -202,4 +223,33 @@ public enum SpotdlOptions {
         guard official, let id = Keychain.get("spotify-client-id"), let secret = Keychain.get("spotify-client-secret") else { return [] }
         return ["--use-official-api", "--client-id", id, "--client-secret", secret]
     }
+}
+
+/// Runs spotDL with a hook that prints one marker per resolved track, so
+/// Crate can show real progress while a big playlist is read.
+enum SaveWrapper {
+    static let version = 1
+    static func install() throws {
+        let header = "# crate_spotdl v\(version)\n"
+        if let existing = try? String(contentsOf: Paths.saveWrapper, encoding: .utf8), existing.hasPrefix(header) { return }
+        try (header + source).write(to: Paths.saveWrapper, atomically: true, encoding: .utf8)
+    }
+    static let source = #"""
+import sys
+import spotdl.utils.search as _search
+
+_orig = _search.reinit_song
+
+def _reinit(song):
+    try:
+        return _orig(song)
+    finally:
+        print("CRATE_RESOLVED", flush=True)
+
+_search.reinit_song = _reinit
+
+from spotdl import console_entry_point
+sys.argv[0] = "spotdl"
+sys.exit(console_entry_point())
+"""#
 }
