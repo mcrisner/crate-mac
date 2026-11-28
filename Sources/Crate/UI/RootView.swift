@@ -23,7 +23,8 @@ struct RootView: View {
                         .tag(item)
                 }
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200)
+            .frame(minWidth: 180, maxWidth: .infinity)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 300)
             .safeAreaInset(edge: .bottom) {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
@@ -34,6 +35,7 @@ struct RootView: View {
                             Text(AppSettings.libraryFolder.lastPathComponent).font(.callout.weight(.medium))
                             Text([controller.indexStatus, controller.fingerprintStatus].compactMap { $0 }.joined(separator: "\n"))
                                 .font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(2)
                         }
                         Spacer(minLength: 0)
                     }
@@ -44,11 +46,16 @@ struct RootView: View {
                 .padding(12)
             }
         } detail: {
-            switch selection ?? .queue {
-            case .queue: QueueScreen()
-            case .attention: AttentionScreen()
-            case .history: HistoryScreen()
+            Group {
+                switch selection ?? .queue {
+                case .queue: QueueScreen()
+                case .attention: AttentionScreen()
+                case .history: HistoryScreen()
+                }
             }
+            // A fixed minimum so row content (pills, progress text) never
+            // changes the column's size limits while it updates.
+            .frame(minWidth: 520, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
         }
         .sheet(isPresented: $showSetup) { SetupView().environment(controller) }
         .onChange(of: controller.dependencies.map(\.found)) { _, _ in

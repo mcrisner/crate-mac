@@ -72,10 +72,16 @@ struct QueueScreen: View {
             }
         }
         .inspector(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
-            if let id = selected, let item = controller.items.first(where: { $0.id == id }) {
-                ItemInspector(item: item)
-                    .inspectorColumnWidth(min: 300, ideal: 360)
+            // Fixed column limits on a stable container: if the limits followed
+            // the content, live updates (logs, progress) would resize the split
+            // view during AppKit's constraint pass and crash it.
+            Group {
+                if let id = selected, let item = controller.items.first(where: { $0.id == id }) {
+                    ItemInspector(item: item)
+                }
             }
+            .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .inspectorColumnWidth(min: 300, ideal: 360, max: 520)
         }
         .sheet(isPresented: $showRekordbox) { RekordboxGuide() }
         .onReceive(clipboardTimer) { _ in checkClipboard() }
