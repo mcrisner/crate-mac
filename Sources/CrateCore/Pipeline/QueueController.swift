@@ -283,7 +283,16 @@ public final class QueueController {
             } else {
             item.append("Resolving \(item.link.url.absoluteString)")
             switch item.link.source {
-            case .spotify: resolved = try await SpotifyResolver.resolve(item.link, handle: handle, log: log)
+            case .spotify:
+                let resolveLog: @Sendable (String) -> Void = { line in
+                    log(line)
+                    // "Found 128 songs in my neck hurts (Playlist)" → show it while spotDL reads each song.
+                    if let r = line.range(of: #"Found (\d+) songs in (.+?) \("#, options: .regularExpression) {
+                        let text = String(line[r]).replacingOccurrences(of: " (", with: "")
+                        Task { @MainActor in item.message = "\(text). Reading track details; large playlists take a few minutes." }
+                    }
+                }
+                resolved = try await SpotifyResolver.resolve(item.link, handle: handle, log: resolveLog)
             case .soundcloud: resolved = try await SoundCloudResolver.resolve(item.link, handle: handle, log: log)
             case .appleMusic: resolved = try await AppleMusicResolver.resolve(item.link, log: log)
             default:

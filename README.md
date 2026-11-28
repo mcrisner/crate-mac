@@ -22,8 +22,20 @@ Open `Package.swift` in Xcode to edit or debug.
 
 ## Phases
 
-1. Engine, library index, metadata dedupe, single Spotify/SoundCloud tracks ← current
-2. Albums/playlists, tag read-back checks, rekordbox XML handoff
-3. Fingerprint dedupe, failure handling, Spotify official-API fallback
-4. Apple Music resolver
-5. Design polish
+1. Engine, library index, metadata dedupe, single tracks ✓
+2. Albums/playlists, tag read-back checks, rekordbox XML handoff ✓ (import confirmed in rekordbox 7.2.2)
+3. Fingerprint dedupe, failure handling (retry → update engines → other providers/candidates → song.link → pasted link → Needs attention), Spotify official-API fallback ✓
+4. Apple Music songs, albums, and public playlists (metadata from Apple; audio matched through spotDL) ✓
+5. Design polish ✓
+
+## Testing
+
+```bash
+.build/debug/crate-cli <links…>                 # run the real pipeline headlessly
+.build/debug/crate-cli --pick-first <link>      # auto-pick the first candidate on a failed match
+```
+
+## Notes
+
+- spotDL's default (no-login) mode returns no ISRC or genre. Add a Spotify developer app in Settings for the official-API fallback.
+- song.link/Odesli now requires an API key; without one, step 4 is skipped and logged.
