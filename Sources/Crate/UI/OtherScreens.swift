@@ -9,7 +9,7 @@ struct AttentionScreen: View {
     var body: some View {
         Group {
             if controller.attentionItems.isEmpty {
-                ContentUnavailableView("All clear", systemImage: "checkmark.seal", description: Text("Tracks Crate couldn't finish show up here."))
+                TopMessage("All clear", symbol: "checkmark.seal", text: "Tracks Crate couldn't finish show up here.")
             } else {
                 List(selection: $selected) {
                     ForEach(controller.attentionItems) { item in
@@ -52,9 +52,11 @@ struct AttentionScreen: View {
             } label: {
                 Label(controller.updatingEngines ? "Updating…" : "Update Engines", systemImage: "arrow.triangle.2.circlepath")
             }
+            .labelStyle(.titleAndIcon)
             .disabled(controller.updatingEngines)
             .help("Upgrade spotDL, scdl and yt-dlp in Crate's environment")
             Button { copy(exportText) } label: { Label("Copy as Text", systemImage: "doc.on.doc") }
+                .labelStyle(.titleAndIcon)
                 .disabled(controller.attentionItems.isEmpty)
                 .help("Copy this list as plain text")
         }
@@ -88,38 +90,75 @@ struct AttentionScreen: View {
 struct HistoryScreen: View {
     @Environment(QueueController.self) private var controller
     @State private var search = ""
+    @State private var selection = Set<HistoryEntry.ID>()
+    @State private var result = ""
     @State private var order = HistorySort.load().comparators
 
     private var rows: [HistoryEntry] {
         let found = search.isEmpty ? controller.history
             : controller.history.filter { $0.title.localizedCaseInsensitiveContains(search) || $0.artist.localizedCaseInsensitiveContains(search) }
-        return found.sorted(using: order)
+        return found.filter { result.isEmpty || $0.resultName == result }.sorted(using: order)
     }
 
     var body: some View {
         Group {
             if controller.history.isEmpty {
-                ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Finished and skipped tracks are listed here."))
+                TopMessage("No history yet", symbol: "clock", text: "Finished and skipped tracks are listed here.")
             } else {
-                Table(rows, sortOrder: $order) {
-                    TableColumn("Title", value: \.title, comparator: .localizedStandard) { e in Text(e.title).lineLimit(1) }
-                    TableColumn("Artist", value: \.artist, comparator: .localizedStandard) { e in Text(e.artist).lineLimit(1) }
-                    TableColumn("Source", value: \.sourceName, comparator: .localizedStandard) { e in Text(e.sourceName) }.width(90)
-                    TableColumn("Quality", value: \.qualityName, comparator: .localizedStandard) { e in Text(e.quality ?? "–").monospacedDigit() }.width(110)
-                    TableColumn("Result", value: \.resultName, comparator: .localizedStandard) { e in Text(e.resultName) }.width(120)
-                    TableColumn("Date", value: \.date) { e in Text(e.date, style: .date) }.width(100)
+                Table(rows, selection: $selection, sortOrder: $order) {
+                    TableColumn("Title", value: \.title, comparator: .localizedStandard) { e in Text(e.title).lineLimit(1).help(e.title) }
+                        .width(min: 110, ideal: 240)
+                    TableColumn("Artist", value: \.artist, comparator: .localizedStandard) { e in Text(e.artist).lineLimit(1).help(e.artist) }
+                        .width(min: 90, ideal: 200)
+                    TableColumn("Source", value: \.sourceName, comparator: .localizedStandard) { e in Text(e.sourceName).lineLimit(1) }
+                        .width(min: 60, ideal: 90)
+                    TableColumn("Quality", value: \.qualityName, comparator: .localizedStandard) { e in Text(e.quality ?? "–").monospacedDigit().lineLimit(1).help(e.quality ?? "") }
+                        .width(min: 60, ideal: 90)
+                    TableColumn("Result", value: \.resultName, comparator: .localizedStandard) { e in Text(e.resultName).lineLimit(1).help(e.resultName) }
+                        .width(min: 70, ideal: 115)
+                    TableColumn("Date", value: \.date) { e in Text(Self.short(e.date)).monospacedDigit().lineLimit(1).help(e.date.formatted(date: .complete, time: .shortened)) }
+                        .width(min: 110, ideal: 150)
                 }
                 .onChange(of: order) { _, o in HistorySort(o).save() }
                 .contextMenu(forSelectionType: HistoryEntry.ID.self) { ids in
-                    if let id = ids.first, let e = controller.history.first(where: { $0.id == id }), let p = e.path {
-                        Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
-                        Button("Copy Source Link") { copy(e.sourceURL) }
+                    let picked = rows.filter { ids.contains($0.id) }
+                    if !picked.isEmpty {
+                        Button("Reveal in Finder") { reveal(picked) }.disabled(!picked.contains { $0.path != nil })
+                        Button(picked.count == 1 ? "Copy Source Link" : "Copy Source Links") { copy(picked.map(\.sourceURL).joined(separator: "\n")) }
                     }
+                } primaryAction: { ids in
+                    reveal(rows.filter { ids.contains($0.id) })
+                }
+                .overlay {
+                    if rows.isEmpty { TopMessage("No matches", symbol: "magnifyingglass", text: "") }
                 }
             }
         }
         .searchable(text: $search, prompt: "Search history")
+        .toolbar {
+            ToolbarItem {
+                Picker("Result", selection: $result) {
+                    Text("All Results").tag("")
+                    ForEach(Array(Set(controller.history.map(\.resultName))).sorted(), id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .help("Show only this result")
+            }
+        }
+        .onChange(of: result) { _, _ in selection = [] }
         .navigationTitle("History")
+    }
+
+    private func reveal(_ entries: [HistoryEntry]) {
+        let urls = entries.compactMap(\.path).filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+        if urls.isEmpty { NSSound.beep() } else { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+    }
+
+    /// "Nov 30, 7:11 PM"; the year is added for earlier years.
+    static func short(_ d: Date) -> String {
+        var f = Date.FormatStyle.dateTime.month(.abbreviated).day().hour().minute()
+        if !Calendar.current.isDate(d, equalTo: Date(), toGranularity: .year) { f = f.year() }
+        return d.formatted(f)
     }
 }
 

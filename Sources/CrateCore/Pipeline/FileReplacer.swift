@@ -7,14 +7,14 @@ public struct FileReplacer: Sendable {
     var download: @Sendable (QualityScout.Pick, URL) async throws -> URL = { pick, dir in
         try await QualityScout.download(pick, into: dir, handle: nil, progress: { _ in }, log: { _ in }).file
     }
-    var trash: @Sendable (URL) throws -> URL = { url in
+    public var trash: @Sendable (URL) throws -> URL = { url in
         var out: NSURL?
         try FileManager.default.trashItem(at: url, resultingItemURL: &out)
         guard let u = out as URL? else { throw ResolveError.engine("macOS didn't say where it put the old file") }
         return u
     }
     var move: @Sendable (URL, URL) throws -> Void = FileReplacer.moveExclusive
-    var stagingRoot = Paths.staging
+    public var stagingRoot = Paths.staging
 
     public init() {}
 

@@ -193,6 +193,7 @@ public final class QueueController {
         item.stage = .queued
         item.message = nil
         item.flags = []
+        item.keptDespiteCheck = false
         item.decision = nil
         item.paused = false
         item.append("Retrying")
@@ -260,7 +261,9 @@ public final class QueueController {
     }
 
     public func keepStaged(_ item: QueueItem) {
-        guard case .verification(_, let staged)? = item.decision, let meta = item.metadata else { return }
+        guard case .verification(let issue, let staged)? = item.decision, let meta = item.metadata else { return }
+        item.keptDespiteCheck = true
+        if item.flags.isEmpty { item.flags.append(issue) }
         item.decision = nil
         item.append("You chose: keep anyway")
         Task { await finish(item, file: staged, meta: meta); await checkBatch(of: item) }

@@ -53,6 +53,8 @@ public final class QueueItem: Identifiable {
     public internal(set) var existingFile: IndexedFile?
     public internal(set) var finalPath: URL?
     public internal(set) var paused = false
+    /// You kept this download although a check failed.
+    public internal(set) var keptDespiteCheck = false
     /// Furthest failure-handling step reached (Phase 3 fills in steps 2–6).
     public internal(set) var failureStep: Int?
     public internal(set) var log: [String] = []

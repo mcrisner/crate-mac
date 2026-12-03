@@ -29,7 +29,7 @@ extension Stage {
         case .ready: .green
         case .alreadyInLibrary: .secondary
         case .needsAttention: .orange
-        case .needsDecision: .yellow
+        case .needsDecision: .orange
         case .cancelled: .secondary
         case .queued: .secondary
         default: .accentColor

@@ -258,32 +258,17 @@ struct CollectionDetail: View {
                     Text(ref.subtitle).font(.title3).foregroundStyle(.secondary)
                     Text([ref.year, loading && ref.trackCount == 0 ? nil : "\(loading ? ref.trackCount : tracks.count) tracks"].compactMap { $0 }.joined(separator: " · "))
                         .font(.callout).foregroundStyle(.secondary)
-                    HStack {
-                        Button {
-                            controller.enqueue(tracks, collection: ref, total: tracks.count)
-                        } label: { Label(isAlbum ? "Download Album" : "Download All", systemImage: "arrow.down.circle.fill") }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(tracks.isEmpty)
-                        Button {
-                            controller.enqueue(tracks.filter { selected.contains($0.sourceURL) }, collection: ref, total: tracks.count)
-                            selected = []
-                        } label: { Text("Download \(selected.count) Selected") }
-                            .disabled(selected.isEmpty)
-                        Menu("Select") {
-                            Button("All") { selected = Set(tracks.map(\.sourceURL)) }
-                            Button("Not in Library") { selected = Set(tracks.filter { matches[$0.sourceURL] != .inLibrary }.map(\.sourceURL)) }
-                            Button("None") { selected = [] }
-                        }
-                        .fixedSize()
+                    ViewThatFits(in: .horizontal) {
+                        HStack { actions }
+                        VStack(alignment: .leading) { actions }
                     }
                     .padding(.top, 6)
                 }
                 Spacer()
             }
-            .padding(20)
-            Divider()
+            .padding(16)
             if loading {
-                ProgressView().frame(maxHeight: .infinity)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error {
                 TopMessage("Couldn't load tracks", symbol: "exclamationmark.triangle", text: error)
             } else {
@@ -318,6 +303,25 @@ struct CollectionDetail: View {
             }
         }
     }
+
+    @ViewBuilder private var actions: some View {
+                        Button {
+                            controller.enqueue(tracks, collection: ref, total: tracks.count)
+                        } label: { Label(isAlbum ? "Download Album" : "Download All", systemImage: "arrow.down.circle.fill") }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(tracks.isEmpty)
+                        Button {
+                            controller.enqueue(tracks.filter { selected.contains($0.sourceURL) }, collection: ref, total: tracks.count)
+                            selected = []
+                        } label: { Text("Download \(selected.count) Selected") }
+                            .disabled(selected.isEmpty)
+                        Menu("Select") {
+                            Button("All") { selected = Set(tracks.map(\.sourceURL)) }
+                            Button("Not in Library") { selected = Set(tracks.filter { matches[$0.sourceURL] != .inLibrary }.map(\.sourceURL)) }
+                            Button("None") { selected = [] }
+                        }
+                        .fixedSize()
+    }
 }
 
 struct ArtistDetail: View {
@@ -330,7 +334,7 @@ struct ArtistDetail: View {
             if loading {
                 ProgressView()
             } else if albums.isEmpty {
-                ContentUnavailableView("No albums found", systemImage: "square.stack")
+                TopMessage("No albums found", symbol: "square.stack", text: "")
             } else {
                 List(albums) { a in NavigationLink(value: a) { CollectionRow(ref: a) } }
                     .listStyle(.inset)

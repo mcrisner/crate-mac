@@ -93,7 +93,14 @@ func main() async {
     }
     if let i = args.firstIndex(of: "--replace-test"), i + 3 < args.count {
         let pick = QualityScout.Pick(url: args[i + 2], format: args[i + 3], label: "SoundCloud AAC 160", score: 160)
-        do { let dst = try await FileReplacer().replace(old: URL(fileURLWithPath: args[i + 1]), title: "", artist: "", pick: pick, matchAudio: !args.contains("--anyway")); print("REPLACED → \(dst.path)") }
+        // Test copies only: the old file goes to a "trash" folder beside it.
+        let side = URL(fileURLWithPath: args[i + 1]).deletingLastPathComponent().appendingPathComponent("trash")
+        guard !args[i + 1].hasPrefix(Paths.defaultLibrary.path) else { print("refusing to run on the library"); exit(1) }
+        try? FileManager.default.createDirectory(at: side, withIntermediateDirectories: true)
+        var rep = FileReplacer()
+        rep.stagingRoot = side
+        rep.trash = { u in let t = side.appendingPathComponent(u.lastPathComponent); try FileManager.default.moveItem(at: u, to: t); return t }
+        do { let dst = try await rep.replace(old: URL(fileURLWithPath: args[i + 1]), title: "", artist: "", pick: pick, matchAudio: !args.contains("--anyway")); print("REPLACED → \(dst.path)") }
         catch { print("FAILED: \(error.localizedDescription)") }
         return
     }

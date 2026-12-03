@@ -9,24 +9,42 @@ struct UpgradesScreen: View {
     @State private var confirmingAuto = false
     @State private var redownload: UpgradeCandidate?
 
+    @State private var filter = Filter.all
+
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All", waiting = "Waiting", replaced = "Replaced", skipped = "Skipped"
+        var id: String { rawValue }
+        func includes(_ c: UpgradeCandidate) -> Bool {
+            switch self {
+            case .all: true
+            case .waiting: c.status == .found || c.status == .replacing
+            case .replaced: c.status == .replaced
+            case .skipped: c.status == .failed
+            }
+        }
+    }
+
     private var scanner: UpgradeScanner { controller.upgrades }
 
     var body: some View {
         VStack(spacing: 0) {
             header.padding(16)
-            Divider()
-            if scanner.candidates.isEmpty {
-                ContentUnavailableView(scanner.scanning ? "Scanning…" : "No upgrades found yet",
-                                       systemImage: "arrow.up.circle",
-                                       description: Text("Crate checks each lossy file under 256 kbps for the same recording on the artist's SoundCloud at clearly higher quality. Nothing is replaced unless you choose to."))
-                    .frame(maxHeight: .infinity)
+            if listed.isEmpty {
+                TopMessage(scanner.scanning ? "Scanning…" : "No upgrades listed", symbol: "arrow.up.circle",
+                           text: "Crate looks for the same recording on the artist's SoundCloud at clearly higher quality.")
             } else {
-                List {
-                    ForEach(scanner.candidates.filter { $0.status != .ignored }) { c in
-                        row(c)
-                    }
+                Picker("Show", selection: $filter) {
+                    ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
                 }
-                .listStyle(.inset)
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.bottom, 8)
+                let rows = listed.filter(filter.includes)
+                if rows.isEmpty {
+                    TopMessage("Nothing here", symbol: "line.3.horizontal.decrease.circle", text: "")
+                } else {
+                    List(rows) { row($0) }.listStyle(.inset)
+                }
             }
         }
         .navigationTitle("Upgrades")
@@ -62,48 +80,52 @@ struct UpgradesScreen: View {
         let replaced = listed.filter { $0.status == .replaced }.count
         let failed = listed.filter { $0.status == .failed }.count
         var parts = ["\(listed.count) found"]
+        if pendingCount > 0 { parts.append("\(pendingCount) waiting") }
         if replaced > 0 { parts.append("\(replaced) replaced") }
         if failed > 0 { parts.append("\(failed) skipped") }
-        if pendingCount > 0 { parts.append("\(pendingCount) waiting") }
         return parts.joined(separator: " · ")
     }
 
     private var pendingCount: Int { scanner.candidates.filter { $0.status == .found }.count }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                if scanner.replacingAll {
-                    Text("Replacing \(scanner.replaceAllProgress.done + 1 > scanner.replaceAllProgress.total ? scanner.replaceAllProgress.total : scanner.replaceAllProgress.done + 1) of \(scanner.replaceAllProgress.total)…")
-                        .font(.headline).monospacedDigit()
-                    ProgressView(value: Double(scanner.replaceAllProgress.done), total: Double(max(scanner.replaceAllProgress.total, 1)))
-                } else if let summary = scanner.replaceAllSummary, !scanner.scanning {
-                    Text(summary).font(.headline)
-                    Text("Replaced files' originals are in the Trash. In rekordbox, re-import the library folder to pick up the new files.")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { status.frame(minWidth: 240, alignment: .leading); Spacer(minLength: 8); controls }
+            VStack(alignment: .leading, spacing: 10) { status; controls }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .glassPanel(cornerRadius: 18)
+    }
+
+    private var status: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if scanner.replacingAll {
+                let p = scanner.replaceAllProgress
+                Text("Replacing \(min(p.done + 1, p.total)) of \(p.total)…").font(.headline).monospacedDigit()
+                ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+            } else if scanner.scanning {
+                Text("Scanned \(scanner.scanned) of \(scanner.total) · \(totals)").font(.headline).monospacedDigit()
+                Text(scanner.current ?? " ").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                ProgressView(value: Double(scanner.scanned), total: Double(max(scanner.total, 1)))
+            } else {
+                Text(totals).font(.headline).monospacedDigit()
+                if let d = scanner.lastScan {
+                    Text("Last scan \(d.formatted(date: .abbreviated, time: .shortened))")
                         .font(.callout).foregroundStyle(.secondary)
-                } else if scanner.scanning {
-                    Text("Scanned \(scanner.scanned) of \(scanner.total) · \(totals)")
-                        .font(.headline).monospacedDigit()
-                    if let cur = scanner.current { Text(cur).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
-                    ProgressView(value: Double(scanner.scanned), total: Double(max(scanner.total, 1)))
-                } else {
-                    Text(listed.isEmpty ? "Find better versions of tracks you have" : totals)
-                        .font(.headline)
-                    if let d = scanner.lastScan {
-                        Text("Last scan \(d.formatted(date: .abbreviated, time: .shortened))")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
                 }
             }
-            Spacer()
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 12) {
             if scanner.replacingAll {
                 Button("Stop Replacing") { scanner.stopReplaceAll() }
             } else if pendingCount > 0 {
-                Button { confirmingAll = true } label: {
-                    Label("Replace All (\(pendingCount))", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .buttonStyle(.borderedProminent)
-                .help("Replace every listed file, with the same checks as Replace")
+                Button("Replace All (\(pendingCount))") { confirmingAll = true }
+                    .buttonStyle(.borderedProminent)
+                    .help("Replace every waiting file, with the same checks as Replace")
             }
             if !scanner.clearable.isEmpty {
                 Button("Clear") { scanner.clear() }
@@ -112,8 +134,7 @@ struct UpgradesScreen: View {
             Toggle("Auto-replace", isOn: Binding(get: { scanner.autoReplace }, set: { on in
                 if on { confirmingAuto = true } else { scanner.autoReplace = false }
             }))
-            .toggleStyle(.switch)
-            .controlSize(.small)
+            .toggleStyle(.switch).controlSize(.small)
             .help("Replace each upgrade as soon as the scan finds it, with the same checks as Replace")
             if scanner.scanning {
                 Button("Stop Scan") { scanner.stop() }
@@ -125,24 +146,24 @@ struct UpgradesScreen: View {
                 } primaryAction: {
                     scanner.start()
                 }
-                .fixedSize()
                 .disabled(!controller.ready)
             }
         }
-        .padding(14)
-        .glassPanel(cornerRadius: 16)
+        .fixedSize()
     }
 
     private func row(_ c: UpgradeCandidate) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(c.title).font(.body.weight(.medium)).lineLimit(1)
-                Text(c.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                if let m = c.message {
-                    Text(m).font(.caption).foregroundStyle(c.status == .failed ? .red : .secondary).lineLimit(2)
+                Text(c.title).font(.body.weight(.medium)).lineLimit(1).help(c.title)
+                Text(c.displayArtist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                if c.status != .replaced, let m = c.message {
+                    Text(m).font(.caption).foregroundStyle(c.status == .failed ? .red : .secondary).lineLimit(2).help(m)
                 }
+                if let n = c.note { Text(n).font(.caption).foregroundStyle(.orange).lineLimit(2).help(n) }
             }
-            Spacer()
+            .help(c.newFileName ?? "")
+            Spacer(minLength: 8)
             Pill(text: c.current, tint: .secondary)
             Image(systemName: "arrow.right").foregroundStyle(.tertiary)
             Pill(text: c.pick.label.replacingOccurrences(of: "SoundCloud ", with: ""), symbol: "cloud.fill", tint: SourceKind.soundcloud.tint)
@@ -161,13 +182,22 @@ struct UpgradesScreen: View {
             case .replacing:
                 ProgressView().controlSize(.small)
             case .replaced:
-                Pill(text: "Replaced", symbol: "checkmark", tint: .green)
+                Pill(text: "Replaced", symbol: "checkmark", tint: .green).help(c.newFileName ?? "")
             case .ignored:
                 EmptyView()
             }
         }
         .controlSize(.small)
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let u = c.newFileURL {
+                Button("Reveal New File") { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+                Button("Open Trash") { NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")) }
+            } else {
+                Button("Reveal Current File") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: c.path)]) }
+            }
+        }
     }
 }
 

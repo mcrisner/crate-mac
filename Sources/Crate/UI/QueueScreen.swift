@@ -27,11 +27,8 @@ struct QueueScreen: View {
             }
             pasteBox
                 .padding(16)
-            Divider()
-            if controller.activeItems.isEmpty {
-                ContentUnavailableView("Nothing queued", systemImage: "music.note.list",
-                                       description: Text("Paste Spotify, SoundCloud, or Apple Music links above."))
-                    .frame(maxHeight: .infinity)
+            if nothingToShow {
+                TopMessage("Nothing queued", symbol: "music.note.list", text: "Paste Spotify, SoundCloud, or Apple Music links above.")
             } else {
                 if !controller.completedItems.isEmpty {
                     HStack {
@@ -56,7 +53,9 @@ struct QueueScreen: View {
                     }
                     let singles = controller.activeItems.filter { $0.batchID == nil }
                     if !singles.isEmpty {
-                        Section(controller.batches.isEmpty ? "" : "Tracks") {
+                        if controller.batches.contains(where: { !controller.visibleItems(in: $0).isEmpty }) {
+                            Section("Tracks") { ForEach(singles) { item in QueueRow(item: item).tag(item.id) } }
+                        } else {
                             ForEach(singles) { item in QueueRow(item: item).tag(item.id) }
                         }
                     }
@@ -69,14 +68,17 @@ struct QueueScreen: View {
         .toolbar {
             ToolbarItemGroup {
                 if clipboardHasLink {
-                    Button { pasteFromClipboard() } label: { Label("Paste from Clipboard", systemImage: "doc.on.clipboard") }
-                        .help("Queue the link on the clipboard")
+                    Button { pasteFromClipboard() } label: { Label("Paste Link", systemImage: "doc.on.clipboard") }
+                        .labelStyle(.titleAndIcon)
+                        .help("Add the link on the clipboard")
                 }
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
-                } label: { Label("Reveal Library", systemImage: "folder") }
+                } label: { Label("Library", systemImage: "folder") }
+                    .labelStyle(.titleAndIcon)
                     .help("Show the library folder in Finder")
                 Button { showRekordbox = true } label: { Label("rekordbox", systemImage: "music.note.list") }
+                    .labelStyle(.titleAndIcon)
                     .help("How to bring Crate playlists into rekordbox")
             }
         }
@@ -97,66 +99,45 @@ struct QueueScreen: View {
         .onAppear { checkClipboard() }
     }
 
+    private var nothingToShow: Bool {
+        !controller.activeItems.contains { $0.batchID == nil } && controller.batches.allSatisfy { controller.visibleItems(in: $0).isEmpty }
+    }
+
     private var detected: [DetectedLink] { LinkDetector.detect(in: text) }
     /// Links waiting to be queued: staged when you press Return.
     private var pending: [DetectedLink] { staged.map(\.link) + detected.filter { d in !staged.contains { $0.link == d } } }
 
     private var pasteBox: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "link")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 2)
-                ZStack(alignment: .topLeading) {
-                    TextEditor(text: $text)
-                        .font(.title3)
-                        .scrollContentBackground(.hidden)
-                        .frame(minHeight: staged.isEmpty ? 56 : 30, maxHeight: 130)
-                        .onKeyPress(.return, phases: .down) { press in
-                            // Return stages the links as cards; Shift-Return types a new line.
-                            if press.modifiers.contains(.shift) { return .ignored }
-                            if press.modifiers.contains(.command) { submit(); return .handled }
-                            return stageText() ? .handled : .ignored
-                        }
-                        .onChange(of: text) { _, new in
-                            // A paste that ends in a newline stages right away.
-                            if new.hasSuffix("\n"), !LinkDetector.detect(in: new).isEmpty { _ = stageText() }
-                        }
-                    if text.isEmpty {
-                        Text(staged.isEmpty ? "Paste or drop Spotify, SoundCloud, or Apple Music links" : "Add another link")
-                            .font(.title3)
-                            .foregroundStyle(.tertiary)
-                            .padding(.leading, 5)
-                            .allowsHitTesting(false)
-                    }
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "link").font(.title3).foregroundStyle(.secondary)
+                editor
+                if clipboardHasLink && text.isEmpty && staged.isEmpty {
+                    Button("Paste") { pasteFromClipboard() }.help("Add the link on the clipboard")
                 }
+                Button(pending.count > 1 ? "Add \(pending.count) to Queue" : "Add to Queue") { submit() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(pending.isEmpty || !controller.ready || staged.contains { $0.failed })
+                    .fixedSize()
             }
             if !staged.isEmpty {
-                VStack(spacing: 6) {
-                    ForEach(staged) { s in
-                        LinkCard(staged: s) { staged.removeAll { $0.id == s.id } }
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(staged) { s in
+                            LinkCard(staged: s) { staged.removeAll { $0.id == s.id } }
+                        }
                     }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 190)
+                .fixedSize(horizontal: false, vertical: staged.count <= 3)
             }
-            HStack(spacing: 8) {
-                if let notice = controller.lastNotice, pending.isEmpty {
-                    Text(notice).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                } else if !text.isEmpty, !detected.isEmpty {
-                    Text("Press Return to check \(detected.count == 1 ? "this link" : "these links")")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if clipboardHasLink && text.isEmpty {
-                    Button { pasteFromClipboard() } label: { Label("Paste from Clipboard", systemImage: "doc.on.clipboard") }
-                        .buttonStyle(.bordered)
-                }
-                Button { submit() } label: {
-                    Text(pending.count > 1 ? "Add \(pending.count) to Queue" : "Add to Queue")
-                }
-                .keyboardShortcut(.return, modifiers: .command)
-                .buttonStyle(.borderedProminent)
-                .disabled(pending.isEmpty || !controller.ready || staged.contains { $0.failed })
+            if let notice = controller.lastNotice, pending.isEmpty {
+                Text(notice).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            } else if !detected.isEmpty {
+                Text("Press Return to check \(detected.count == 1 ? "this link" : "these links")")
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
         .padding(14)
@@ -168,6 +149,40 @@ struct QueueScreen: View {
         )
         .animation(.easeOut(duration: 0.15), value: dropTargeted)
         .animation(.snappy, value: staged.map(\.id))
+    }
+
+    /// One line when empty; grows with its text, up to five lines.
+    private var editor: some View {
+        Text(text.isEmpty ? " " : text + " ")
+            .font(.title3)
+            .lineLimit(5)
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .hidden()
+            .overlay {
+                TextEditor(text: $text)
+                    .font(.title3)
+                    .scrollContentBackground(.hidden)
+                    .scrollIndicators(.never)
+                    .onKeyPress(.return, phases: .down) { press in
+                        // Return stages the links as cards; Shift-Return types a new line.
+                        if press.modifiers.contains(.shift) { return .ignored }
+                        if press.modifiers.contains(.command) { submit(); return .handled }
+                        return stageText() ? .handled : .ignored
+                    }
+                    .onChange(of: text) { _, new in
+                        // A paste that ends in a newline stages right away.
+                        if new.hasSuffix("\n"), !LinkDetector.detect(in: new).isEmpty { _ = stageText() }
+                    }
+            }
+            .overlay(alignment: .leading) {
+                if text.isEmpty {
+                    Text(staged.isEmpty ? "Paste or drop Spotify, SoundCloud, or Apple Music links" : "Add another link")
+                        .font(.title3).foregroundStyle(.tertiary).lineLimit(1)
+                        .padding(.leading, 5).allowsHitTesting(false)
+                }
+            }
     }
 
     /// Moves the links in the text field into cards and starts loading
@@ -239,12 +254,12 @@ struct QueueRow: View {
         HStack(spacing: 12) {
             ArtworkThumb(url: item.artworkURL, size: 42)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+                Text(item.title).font(.body.weight(.medium)).lineLimit(1).help(item.title)
                 HStack(spacing: 6) {
                     Text(item.subtitle).foregroundStyle(.secondary).lineLimit(1)
                     if let msg = item.message, item.stage != .ready {
                         Text("·").foregroundStyle(.tertiary)
-                        Text(msg).foregroundStyle(.secondary).lineLimit(1)
+                        Text(msg).foregroundStyle(.secondary).lineLimit(1).help(msg)
                     }
                 }
                 .font(.callout)
@@ -254,12 +269,16 @@ struct QueueRow: View {
                 }
             }
             Spacer(minLength: 8)
-            if let p = item.probe {
-                Pill(text: p.badge, symbol: p.isLossless ? "waveform" : nil,
-                     tint: (p.kbps ?? 999) < 120 && !p.isLossless ? .orange : .secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Pill(text: item.link.source.label, symbol: item.link.source.symbol, tint: item.link.source.tint)
+                if let p = item.probe {
+                    Pill(text: p.badge, symbol: p.isLossless ? "waveform" : nil,
+                         tint: (p.kbps ?? 999) < 120 && !p.isLossless ? .orange : .secondary)
+                        .help(p.badge)
+                }
             }
-            Pill(text: item.link.source.label, symbol: item.link.source.symbol, tint: item.link.source.tint)
-            StageView(item: item).frame(minWidth: 140, alignment: .trailing)
+            .frame(width: 120, alignment: .leading)
+            StageView(item: item).frame(width: 160, alignment: .leading)
         }
         .padding(.vertical, 5)
         .contentShape(Rectangle())
@@ -276,7 +295,7 @@ struct StageView: View {
         case .needsDecision:
             DecisionButtons(item: item)
         case .downloading, .resolving where item.progress != nil:
-            VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .leading, spacing: 3) {
                 label
                 ProgressView(value: item.progress ?? 0).frame(width: 110)
             }
@@ -288,11 +307,15 @@ struct StageView: View {
     private var label: some View {
         HStack(spacing: 6) {
             if item.stage.isActive && !item.paused { ProgressView().controlSize(.mini) }
-            Pill(text: item.paused ? "Paused" : item.stage.label, symbol: symbol, tint: item.paused ? .secondary : item.stage.tint)
+            Pill(text: item.paused ? "Paused" : item.stage.label, symbol: symbol, tint: item.paused ? .secondary : kept ? .orange : item.stage.tint)
+                .help(kept ? "Kept despite a check: \(item.flags.joined(separator: "; "))" : "")
         }
     }
 
+    private var kept: Bool { item.stage == .ready && item.keptDespiteCheck }
+
     private var symbol: String {
+        if kept { return "exclamationmark.triangle.fill" }
         if item.paused { return "pause.circle" }
         switch item.stage {
         case .ready: return "checkmark.circle.fill"
@@ -301,14 +324,6 @@ struct StageView: View {
         case .cancelled: return "xmark.circle"
         case .queued: return "clock"
         default: return "circle.dotted"
-        }
-    }
-
-    private var tint: Color {
-        switch item.stage {
-        case .ready: .green
-        case .needsAttention: .orange
-        default: .secondary
         }
     }
 }
@@ -371,23 +386,6 @@ struct ItemActions: View {
 func copy(_ s: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(s, forType: .string)
-}
-
-struct Badge: View {
-    let text: String
-    var symbol: String? = nil
-    var tint: Color = .secondary
-
-    var body: some View {
-        HStack(spacing: 3) {
-            if let symbol { Image(systemName: symbol).imageScale(.small) }
-            Text(text).font(.caption.weight(.medium)).monospacedDigit()
-        }
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .foregroundStyle(tint)
-        .background(tint.opacity(0.12), in: Capsule())
-        .fixedSize()
-    }
 }
 
 struct ArtworkThumb: View {
