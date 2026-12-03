@@ -10,6 +10,23 @@ func main() async {
     let pickFirst = args.contains("--pick-first")
     let text = args.filter { !$0.hasPrefix("--") }.joined(separator: "\n")
     var picked = Set<UUID>()
+    if args.contains("--repair-playlists") {
+        // Read-only preview unless --apply. Run --apply only while Crate is closed.
+        let fm = FileManager.default
+        func flag(_ n: String, _ d: URL) -> URL { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil } ?? d }
+        let state = flag("--state", RekordboxXML.defaultStateURL), xmlURL = flag("--xml", Paths.rekordboxXML)
+        let ups = flag("--upgrades", Paths.appSupport.appendingPathComponent("upgrades.json")), log = flag("--log", Paths.appSupport.appendingPathComponent("upgrades.log"))
+        let lists = try! JSONDecoder().decode([RekordboxXML.Playlist].self, from: Data(contentsOf: state))
+        let rec = PlaylistRepair.recorded(upgradesJSON: try? Data(contentsOf: ups), log: try? String(contentsOf: log, encoding: .utf8), library: Paths.defaultLibrary)
+        let plan = PlaylistRepair.plan(lists, recorded: rec) { fm.fileExists(atPath: $0) }
+        print("recorded replacements: \(rec.count); paths to remap: \(plan.moves.count)")
+        for r in plan.rows { print("\(r.name): \(r.total) tracks, missing \(r.missingBefore) → \(r.missingAfter)"); r.unresolved.forEach { print("    unresolved: \($0)") } }
+        if args.contains("--apply") {
+            let x = RekordboxXML(xmlURL: xmlURL, stateURL: state)
+            do { try await x.remap(plan.moves); print("applied") } catch { print("FAILED: \(error.localizedDescription)"); exit(1) }
+        }
+        return
+    }
     let c = QueueController()
     if let i = args.firstIndex(of: "--search"), i + 1 < args.count {
         await c.bootstrap()

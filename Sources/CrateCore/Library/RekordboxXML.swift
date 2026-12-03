@@ -12,12 +12,67 @@ public actor RekordboxXML {
     }
 
     private var playlists: [Playlist] = []
-    private let stateURL = Paths.appSupport.appendingPathComponent("rekordbox-playlists.json")
+    private let stateURL: URL
     public let xmlURL: URL
+    /// The saved state exists but can't be read: never overwrite it.
+    private var unreadable = false
+    private var writing = false
+    private var writeAgain = false
+    private let readTags: @Sendable ([String]) async throws -> [String: TagRecord]
 
-    public init(xmlURL: URL = Paths.rekordboxXML) {
+    public static let defaultStateURL = Paths.appSupport.appendingPathComponent("rekordbox-playlists.json")
+
+    public init(xmlURL: URL = Paths.rekordboxXML, stateURL: URL = RekordboxXML.defaultStateURL,
+                readTags: @escaping @Sendable ([String]) async throws -> [String: TagRecord] = RekordboxXML.fileTags) {
         self.xmlURL = xmlURL
-        if let d = try? Data(contentsOf: stateURL), let p = try? JSONDecoder().decode([Playlist].self, from: d) { playlists = p }
+        self.stateURL = stateURL
+        self.readTags = readTags
+        if FileManager.default.fileExists(atPath: stateURL.path) {
+            if let d = try? Data(contentsOf: stateURL), let p = try? JSONDecoder().decode([Playlist].self, from: d) {
+                playlists = p
+            } else {
+                unreadable = true
+            }
+        }
+    }
+
+    public static func fileTags(_ paths: [String]) async throws -> [String: TagRecord] {
+        var tags: [String: TagRecord] = [:]
+        try await Tagger.read(paths) { tags[$0.path] = $0 }
+        return tags
+    }
+
+    public func saved() -> [Playlist] { playlists }
+
+    private func saveState() throws {
+        guard !unreadable else {
+            throw ResolveError.engine("Crate's saved rekordbox playlists can't be read, so they were left untouched (\(stateURL.path))")
+        }
+        try JSONEncoder().encode(playlists).write(to: stateURL, options: .atomic)
+    }
+
+    /// Points saved playlists at files that were replaced, then rewrites the
+    /// XML. Paths that can't be resolved stay in the saved state.
+    public func remap(_ moves: [String: String]) async throws {
+        let updated = Self.remapped(playlists, moves)
+        guard updated.map(\.paths) != playlists.map(\.paths) else { return }
+        playlists = updated
+        try saveState()
+        try await write()
+    }
+
+    public static func remapped(_ lists: [Playlist], _ moves: [String: String]) -> [Playlist] {
+        lists.map { p in
+            var p = p
+            p.paths = p.paths.map { path in
+                var cur = path
+                var seen: Set<String> = [path]
+                // Follow chains (a → b → c) without looping.
+                while let next = moves[cur], seen.insert(next).inserted { cur = next }
+                return cur
+            }
+            return p
+        }
     }
 
     public static func playlistName(_ title: String, date: Date = Date()) -> String {
@@ -34,7 +89,7 @@ public actor RekordboxXML {
         } else {
             playlists.append(Playlist(id: id, name: name, paths: paths, created: Date()))
         }
-        try JSONEncoder().encode(playlists).write(to: stateURL, options: .atomic)
+        try saveState()
         try await write()
     }
 
@@ -42,11 +97,23 @@ public actor RekordboxXML {
     public func dedupeByName() async throws {
         var seen = Set<String>()
         playlists = playlists.reversed().filter { seen.insert($0.name).inserted }.reversed()
-        try JSONEncoder().encode(playlists).write(to: stateURL, options: .atomic)
+        try saveState()
         try await write()
     }
 
+    /// One write at a time; a change made during a write triggers another,
+    /// so an older snapshot can never land last.
     public func write() async throws {
+        if writing { writeAgain = true; return }
+        writing = true
+        defer { writing = false }
+        repeat {
+            writeAgain = false
+            try await writeOnce()
+        } while writeAgain
+    }
+
+    private func writeOnce() async throws {
         let fm = FileManager.default
         let live = playlists.map { p in Playlist(id: p.id, name: p.name, paths: p.paths.filter { fm.fileExists(atPath: $0) }, created: p.created) }
         var order: [String] = []
@@ -54,8 +121,7 @@ public actor RekordboxXML {
         for p in live { for path in p.paths where seen.insert(path).inserted { order.append(path) } }
 
         // XML metadata comes from the files' own tags, so the two always match.
-        var tags: [String: TagRecord] = [:]
-        try await Tagger.read(order) { tags[$0.path] = $0 }
+        let tags = try await readTags(order)
 
         var trackIDs: [String: Int] = [:]
         var x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<DJ_PLAYLISTS Version=\"1.0.0\">\n"

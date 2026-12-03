@@ -36,9 +36,10 @@ struct QueueScreen: View {
                 List(selection: $selected) {
                     ForEach(controller.batches) { batch in
                         let members = controller.items(in: batch)
-                        if !members.isEmpty {
+                        let visible = controller.visibleItems(in: batch)
+                        if !visible.isEmpty {
                             Section {
-                                ForEach(members) { item in QueueRow(item: item).tag(item.id) }
+                                ForEach(visible) { item in QueueRow(item: item).tag(item.id) }
                             } header: {
                                 BatchHeader(batch: batch, members: members)
                             }

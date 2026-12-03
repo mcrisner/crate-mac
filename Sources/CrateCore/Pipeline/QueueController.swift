@@ -6,6 +6,8 @@ import Observation
 public final class QueueController {
     public private(set) var items: [QueueItem] = []
     public private(set) var batches: [Batch] = []
+    /// Album/playlist tracks cleared from view. Their playlist still needs them.
+    private var cleared: [UUID: QueueItem] = [:]
     /// Called once per album/playlist when every track has finished.
     public var onBatchFinished: ((Batch) -> Void)?
     public let xml = RekordboxXML()
@@ -33,6 +35,14 @@ public final class QueueController {
         index = LibraryIndex(folder: AppSettings.libraryFolder)
         upgrades = UpgradeScanner(index: index)
         history = (try? JSONDecoder().decode([HistoryEntry].self, from: Data(contentsOf: Paths.history))) ?? []
+        upgrades.onReplaced = { [weak self] old, new in try await self?.libraryFileMoved(from: old, to: new) }
+    }
+
+    /// Tests only: shows a batch without downloading anything.
+    func load(_ batch: Batch, _ members: [QueueItem]) {
+        for m in members { m.batchID = batch.id }
+        batches.append(batch)
+        items += members
     }
 
     // MARK: Setup
@@ -192,12 +202,44 @@ public final class QueueController {
 
     public func remove(_ item: QueueItem) {
         if item.task != nil { cancel(item) }
-        items.removeAll { $0.id == item.id }
+        hide([item])
         saveAttention()
+        if item.task == nil {
+            if !item.stage.isTerminal { item.stage = .cancelled }
+            Task { await checkBatch(of: item) }
+        }
     }
 
-    public func clearFinished() {
-        items.removeAll { $0.stage.isTerminal && $0.task == nil }
+    /// Finished rows that Clear Completed would remove.
+    public var completedItems: [QueueItem] { items.filter { $0.stage.isTerminal && $0.task == nil } }
+
+    public func clearFinished() { hide(completedItems) }
+
+    /// Takes rows off screen. Album/playlist tracks stay known to their
+    /// batch, so its rekordbox playlist and totals don't change.
+    private func hide(_ gone: [QueueItem]) {
+        let ids = Set(gone.map(\.id))
+        for i in gone where i.batchID != nil { cleared[i.id] = i }
+        items.removeAll { ids.contains($0.id) }
+        // A batch with nothing left to finish is done; forget it.
+        for b in batches where visibleItems(in: b).isEmpty
+            && items(in: b).allSatisfy({ $0.stage.isTerminal && $0.task == nil }) && b.summary != nil {
+            b.itemIDs.forEach { cleared[$0] = nil }
+            batches.removeAll { $0.id == b.id }
+        }
+    }
+
+    /// A library file was replaced: update everything that points at it.
+    func libraryFileMoved(from old: String, to new: String) async throws {
+        for i in items + Array(cleared.values) {
+            if i.finalPath?.path == old { i.finalPath = URL(fileURLWithPath: new) }
+            if let e = i.existingFile, e.path == old { i.existingFile = e.moved(to: new) }
+        }
+        if history.contains(where: { $0.path == old }) {
+            for k in history.indices where history[k].path == old { history[k].path = new }
+            if let d = try? JSONEncoder().encode(history) { try? d.write(to: Paths.history, options: .atomic) }
+        }
+        try await xml.remap([old: new])
     }
 
     // MARK: Decisions
@@ -557,7 +599,12 @@ extension QueueController {
         return a.addedAt < b.addedAt
     }
 
+    /// Every track of the batch, including rows cleared from view.
     public func items(in batch: Batch) -> [QueueItem] {
+        batch.itemIDs.compactMap { id in items.first { $0.id == id } ?? cleared[id] }
+    }
+
+    public func visibleItems(in batch: Batch) -> [QueueItem] {
         batch.itemIDs.compactMap { id in items.first { $0.id == id } }
     }
 
@@ -602,7 +649,7 @@ extension QueueController {
     private func path(for m: QueueItem, members: [QueueItem]) -> String? {
         if let f = m.finalPath { return f.path }
         if let e = m.existingFile, m.stage == .alreadyInLibrary { return e.path }
-        if let other = m.sameAs, let o = items.first(where: { $0.id == other }) {
+        if let other = m.sameAs, let o = items.first(where: { $0.id == other }) ?? cleared[other] {
             return o.finalPath?.path ?? (o.stage == .alreadyInLibrary ? o.existingFile?.path : nil)
         }
         return nil

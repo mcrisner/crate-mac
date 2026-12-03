@@ -37,6 +37,9 @@ public final class UpgradeScanner {
         set { UserDefaults.standard.set(newValue, forKey: "upgradesAutoReplace") }
     }
 
+    /// Told about every replaced file, so playlists can follow it.
+    var onReplaced: ((String, String) async throws -> Void)?
+
     private let index: LibraryIndex
     private var task: Task<Void, Never>?
     /// path → mtime of files already checked, so a scan resumes where it left off.
@@ -172,6 +175,9 @@ public final class UpgradeScanner {
             let dst = try await Self.performReplace(c)
             let when = Date().formatted(date: .abbreviated, time: .shortened)
             update(c.path) { $0.status = .replaced; $0.message = "Replaced \(when). Old file is in the Trash. New file: \(dst.lastPathComponent)" }
+            do { try await onReplaced?(c.path, dst.path) } catch {
+                update(c.path) { $0.message = ($0.message ?? "") + ". rekordbox playlist not updated: \(error.localizedDescription)" }
+            }
             log("Replaced \(URL(fileURLWithPath: c.path).lastPathComponent) (\(c.current)) with \(dst.lastPathComponent) (\(c.pick.label)) from \(c.pick.url); original in Trash")
         } catch {
             update(c.path) { $0.status = .failed; $0.message = error.localizedDescription }

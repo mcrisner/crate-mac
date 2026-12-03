@@ -11,6 +11,10 @@ public struct IndexedFile: Sendable, Hashable, Identifiable {
     public let codec: String?
     public let bitrate: Int?
     public let fingerprint: String?
+
+    func moved(to path: String) -> IndexedFile {
+        IndexedFile(path: path, title: title, artist: artist, isrc: isrc, duration: duration, codec: codec, bitrate: bitrate, fingerprint: fingerprint)
+    }
 }
 
 public enum DuplicateVerdict: Sendable {
