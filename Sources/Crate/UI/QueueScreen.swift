@@ -33,6 +33,15 @@ struct QueueScreen: View {
                                        description: Text("Paste Spotify, SoundCloud, or Apple Music links above."))
                     .frame(maxHeight: .infinity)
             } else {
+                if !controller.completedItems.isEmpty {
+                    HStack {
+                        Text("\(controller.completedItems.count) completed").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        Spacer()
+                        Button("Clear Completed") { controller.clearFinished() }
+                            .help("Remove finished tracks from this page. Files and rekordbox playlists aren't affected.")
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                }
                 List(selection: $selected) {
                     ForEach(controller.batches) { batch in
                         let members = controller.items(in: batch)
@@ -63,8 +72,6 @@ struct QueueScreen: View {
                     Button { pasteFromClipboard() } label: { Label("Paste from Clipboard", systemImage: "doc.on.clipboard") }
                         .help("Queue the link on the clipboard")
                 }
-                Button { controller.clearFinished() } label: { Label("Clear Finished", systemImage: "checkmark.circle") }
-                    .help("Remove finished items from the queue")
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
                 } label: { Label("Reveal Library", systemImage: "folder") }
