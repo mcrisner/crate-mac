@@ -58,6 +58,11 @@ public final class UpgradeScanner {
     public private(set) var current: String?
     public private(set) var lastScan: Date?
     public private(set) var memory = ScanMemory()
+    /// Shown for a few seconds when a scan has nothing to do.
+    public private(set) var notice: String?
+    static let noticeTime: Double = 6
+    private var noticeTask: Task<Void, Never>?
+    private var starting = false
     /// Replace each upgrade as soon as the scan finds it (same checks as
     /// Replace). Remembered across launches.
     public var autoReplace: Bool {
@@ -108,7 +113,7 @@ public final class UpgradeScanner {
     /// Rows Clear removes.
     public var clearable: [UpgradeCandidate] { candidates.filter { $0.status == .replaced || $0.status == .failed } }
     public var canResume: Bool { memory.interrupted }
-    public var busy: Bool { scanning || replacingAll || candidates.contains { $0.status == .replacing } }
+    public var busy: Bool { scanning || starting || replacingAll || candidates.contains { $0.status == .replacing } }
 
     /// Removes finished rows. Waiting rows, ignored files and scan memory stay.
     public func clear() {
@@ -118,18 +123,30 @@ public final class UpgradeScanner {
     }
 
     public func start(rescanAll: Bool = false) {
-        guard !scanning else { return }
-        scanning = true
+        guard !scanning, !starting else { return }
+        starting = true
+        setNotice(nil)
         task = Task { [weak self] in await self?.run(rescanAll: rescanAll) }
     }
 
     public func stop() { task?.cancel() }
+
+    private func setNotice(_ text: String?) {
+        noticeTask?.cancel()
+        notice = text
+        guard text != nil else { return }
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.noticeTime))
+            if !Task.isCancelled { self?.notice = nil }
+        }
+    }
 
     static func mtime(_ path: String) -> Double? {
         ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970
     }
 
     private func run(rescanAll: Bool) async {
+        defer { starting = false }
         let files = await index.allFiles().filter { f in
             let codec = (f.codec ?? "").lowercased()
             if ["flac", "alac", "aiff", "wav"].contains(codec) { return false }
@@ -143,6 +160,15 @@ public final class UpgradeScanner {
             // Ignored files are only looked at again by Rescan Everything.
             return memory.rescanLeft.contains(f.path) || !ignored.contains(f.path)
         }
+        if todo.isEmpty {
+            // Nothing to do: no progress flash, just say so.
+            memory.finish()
+            lastScan = Date()
+            setNotice(files.isEmpty ? "No files need checking" : "You're up to date. All \(files.count) files are already scanned.")
+            save()
+            return
+        }
+        scanning = true
         var tags: [String: TagRecord] = [:]
         try? await Tagger.read(todo.map(\.path)) { tags[$0.path] = $0 }
         total = files.count

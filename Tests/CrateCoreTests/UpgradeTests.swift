@@ -51,6 +51,12 @@ final class UpgradeScannerTests: XCTestCase {
         let again = make()
         XCTAssertEqual(again.candidates.count, 3); XCTAssertTrue(again.memory.isScanned("/x", mtime: 5))
     }
+    func testNothingToScanSaysSoWithoutProgress() async throws {
+        let s = make()
+        s.start()
+        for _ in 0..<50 where s.notice == nil { XCTAssertFalse(s.scanning); try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNotNil(s.notice); XCTAssertFalse(s.scanning); XCTAssertFalse(s.canResume); XCTAssertNotNil(s.lastScan)
+    }
     func testAutoReplaceRemembered() {
         let s = make(); XCTAssertFalse(s.autoReplace); s.autoReplace = true
         XCTAssertTrue(make().autoReplace); make().autoReplace = false; XCTAssertFalse(make().autoReplace)

@@ -34,6 +34,13 @@ struct UpgradesScreen: View {
                            text: "Crate looks for the same recording on the artist's SoundCloud at clearly higher quality.")
             } else {
                 FilterBar(options: Filter.allCases.map { ($0, $0.rawValue) }, selection: $filter)
+                    .overlay(alignment: .trailing) {
+                        if !scanner.clearable.isEmpty {
+                            Button("Clear") { scanner.clear() }
+                                .help("Remove replaced and skipped rows. Scan memory and ignored files are kept.")
+                                .padding(.trailing, 16).padding(.bottom, 4)
+                        }
+                    }
                 let rows = listed.filter(filter.includes)
                 if rows.isEmpty {
                     TopMessage("Nothing here", symbol: "line.3.horizontal.decrease.circle", text: "")
@@ -104,7 +111,7 @@ struct UpgradesScreen: View {
                 Text(scanner.current ?? " ").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 ProgressView(value: Double(scanner.scanned), total: Double(max(scanner.total, 1)))
             } else {
-                Text(totals).font(.headline).monospacedDigit()
+                Text(scanner.notice ?? totals).font(.headline).monospacedDigit()
                 if let d = scanner.lastScan {
                     Text("Last scan \(d.formatted(date: .abbreviated, time: .shortened))")
                         .font(.callout).foregroundStyle(.secondary)
@@ -121,10 +128,6 @@ struct UpgradesScreen: View {
                 Button("Replace All (\(pendingCount))") { confirmingAll = true }
                     .buttonStyle(.borderedProminent)
                     .help("Replace every waiting file, with the same checks as Replace")
-            }
-            if !scanner.clearable.isEmpty {
-                Button("Clear") { scanner.clear() }
-                    .help("Remove replaced and skipped rows. Scan memory and ignored files are kept.")
             }
             Toggle("Auto-replace", isOn: Binding(get: { scanner.autoReplace }, set: { on in
                 if on { confirmingAuto = true } else { scanner.autoReplace = false }
