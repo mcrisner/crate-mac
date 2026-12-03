@@ -251,7 +251,7 @@ private struct SearchResults: View {
         } else {
             List {
                 if !model.songs.isEmpty, showing(.songs) {
-                    if model.shown == .all { ListHeading(title: soundcloud ? "Tracks" : "Songs") }
+                    ListHeading(title: soundcloud ? "Tracks" : "Songs")
                     ForEach(model.songs, id: \.sourceURL) { song in
                         TrackRow(track: song, selected: model.selected.contains(song.sourceURL), match: model.matches[song.sourceURL] ?? .none,
                                  showAlbum: !soundcloud) { on in
@@ -262,11 +262,11 @@ private struct SearchResults: View {
                     }
                 }
                 if !model.collections.isEmpty, showing(.albums) {
-                    if model.shown == .all { ListHeading(title: soundcloud ? "Sets" : "Albums") }
+                    ListHeading(title: soundcloud ? "Sets" : "Albums")
                     ForEach(model.collections) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
                 }
                 if model.artistCount > 0, showing(.artists) {
-                    if model.shown == .all { ListHeading(title: "Artists") }
+                    ListHeading(title: "Artists")
                     ForEach(model.people) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
                     ForEach(model.appleArtists) { artist in
                         NavigationLink(value: artist) {
