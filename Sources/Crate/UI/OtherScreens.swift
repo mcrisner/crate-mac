@@ -88,10 +88,12 @@ struct AttentionScreen: View {
 struct HistoryScreen: View {
     @Environment(QueueController.self) private var controller
     @State private var search = ""
+    @State private var order = HistorySort.load().comparators
 
     private var rows: [HistoryEntry] {
-        guard !search.isEmpty else { return controller.history }
-        return controller.history.filter { $0.title.localizedCaseInsensitiveContains(search) || $0.artist.localizedCaseInsensitiveContains(search) }
+        let found = search.isEmpty ? controller.history
+            : controller.history.filter { $0.title.localizedCaseInsensitiveContains(search) || $0.artist.localizedCaseInsensitiveContains(search) }
+        return found.sorted(using: order)
     }
 
     var body: some View {
@@ -99,14 +101,15 @@ struct HistoryScreen: View {
             if controller.history.isEmpty {
                 ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Finished and skipped tracks are listed here."))
             } else {
-                Table(rows) {
-                    TableColumn("Title") { e in Text(e.title).lineLimit(1) }
-                    TableColumn("Artist") { e in Text(e.artist).lineLimit(1) }
-                    TableColumn("Source") { e in Text(e.source.label) }.width(90)
-                    TableColumn("Quality") { e in Text(e.quality ?? "–").monospacedDigit() }.width(110)
-                    TableColumn("Result") { e in Text(e.stage.label) }.width(120)
-                    TableColumn("Date") { e in Text(e.date, style: .date) }.width(100)
+                Table(rows, sortOrder: $order) {
+                    TableColumn("Title", value: \.title, comparator: .localizedStandard) { e in Text(e.title).lineLimit(1) }
+                    TableColumn("Artist", value: \.artist, comparator: .localizedStandard) { e in Text(e.artist).lineLimit(1) }
+                    TableColumn("Source", value: \.sourceName, comparator: .localizedStandard) { e in Text(e.sourceName) }.width(90)
+                    TableColumn("Quality", value: \.qualityName, comparator: .localizedStandard) { e in Text(e.quality ?? "–").monospacedDigit() }.width(110)
+                    TableColumn("Result", value: \.resultName, comparator: .localizedStandard) { e in Text(e.resultName) }.width(120)
+                    TableColumn("Date", value: \.date) { e in Text(e.date, style: .date) }.width(100)
                 }
+                .onChange(of: order) { _, o in HistorySort(o).save() }
                 .contextMenu(forSelectionType: HistoryEntry.ID.self) { ids in
                     if let id = ids.first, let e = controller.history.first(where: { $0.id == id }), let p = e.path {
                         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
