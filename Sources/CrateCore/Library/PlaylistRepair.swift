@@ -27,7 +27,7 @@ public enum PlaylistRepair {
         var moves: [String: String] = [:]
         if let log {
             // "<date> Replaced OLD (MP3 128) with NEW (SoundCloud AAC 160) from URL; original in Trash"
-            let re = try! NSRegularExpression(pattern: #"^\S+ Replaced (.+) \([^()]*\) with (.+) \(SoundCloud [^()]*(?:\([^()]*\))?\) from \S+; original in Trash$"#)
+            let re = try! NSRegularExpression(pattern: #"^\S+ (?:Replaced|Redownloaded) (.+) \([^()]*\) with (.+) \((?:SoundCloud [^()]*(?:\([^()]*\))?|pasted link)\) from \S+; original in Trash$"#)
             for line in log.split(separator: "\n").map(String.init) {
                 guard let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
                       let a = Range(m.range(at: 1), in: line), let b = Range(m.range(at: 2), in: line) else { continue }

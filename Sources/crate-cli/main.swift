@@ -81,9 +81,8 @@ func main() async {
         return
     }
     if let i = args.firstIndex(of: "--replace-test"), i + 3 < args.count {
-        let c = UpgradeCandidate(path: args[i + 1], title: "", artist: "", current: "test", currentScore: 0,
-                                 pick: QualityScout.Pick(url: args[i + 2], format: args[i + 3], label: "SoundCloud AAC 160", score: 160))
-        do { let dst = try await UpgradeScanner.performReplace(c); print("REPLACED → \(dst.path)") }
+        let pick = QualityScout.Pick(url: args[i + 2], format: args[i + 3], label: "SoundCloud AAC 160", score: 160)
+        do { let dst = try await FileReplacer().replace(old: URL(fileURLWithPath: args[i + 1]), title: "", artist: "", pick: pick, matchAudio: !args.contains("--anyway")); print("REPLACED → \(dst.path)") }
         catch { print("FAILED: \(error.localizedDescription)") }
         return
     }

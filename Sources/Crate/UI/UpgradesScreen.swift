@@ -7,7 +7,7 @@ struct UpgradesScreen: View {
     @State private var confirming: UpgradeCandidate?
     @State private var confirmingAll = false
     @State private var confirmingAuto = false
-    @State private var autoReplace = false
+    @State private var redownload: UpgradeCandidate?
 
     private var scanner: UpgradeScanner { controller.upgrades }
 
@@ -30,9 +30,9 @@ struct UpgradesScreen: View {
             }
         }
         .navigationTitle("Upgrades")
-        .onAppear { autoReplace = scanner.autoReplace }
+        .sheet(item: $redownload) { RedownloadSheet(candidate: $0) }
         .confirmationDialog("Replace files automatically while scanning?", isPresented: $confirmingAuto, titleVisibility: .visible) {
-            Button("Turn On Auto-replace") { autoReplace = true; scanner.autoReplace = true }
+            Button("Turn On Auto-replace") { scanner.autoReplace = true }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Each upgrade the scan finds is checked (same length and same audio fingerprint as yours). If it passes, it replaces your file right away, and your old file goes to the Trash. Every replacement is listed here and logged.\n\nrekordbox: when the file type changes (MP3 to M4A), cues, loops, beat grids and play history on that track won't carry over.")
@@ -89,9 +89,10 @@ struct UpgradesScreen: View {
                 } else {
                     Text(listed.isEmpty ? "Find better versions of tracks you have" : totals)
                         .font(.headline)
-                    Text(scanner.lastScan.map { "Last scan \($0.formatted(date: .abbreviated, time: .shortened)). One file every 2 s so SoundCloud doesn't rate-limit; a full scan of ~500 files takes about 30 minutes and picks up where it stopped." }
-                         ?? "Checks one file every 2 s so SoundCloud doesn't rate-limit. A full scan of ~500 files takes about 30 minutes and can be stopped and resumed.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let d = scanner.lastScan {
+                        Text("Last scan \(d.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 }
             }
             Spacer()
@@ -104,8 +105,12 @@ struct UpgradesScreen: View {
                 .buttonStyle(.borderedProminent)
                 .help("Replace every listed file, with the same checks as Replace")
             }
-            Toggle("Auto-replace", isOn: Binding(get: { autoReplace }, set: { on in
-                if on { confirmingAuto = true } else { autoReplace = false; scanner.autoReplace = false }
+            if !scanner.clearable.isEmpty {
+                Button("Clear") { scanner.clear() }
+                    .help("Remove replaced and skipped rows. Scan memory and ignored files are kept.")
+            }
+            Toggle("Auto-replace", isOn: Binding(get: { scanner.autoReplace }, set: { on in
+                if on { confirmingAuto = true } else { scanner.autoReplace = false }
             }))
             .toggleStyle(.switch)
             .controlSize(.small)
@@ -116,7 +121,7 @@ struct UpgradesScreen: View {
                 Menu {
                     Button("Rescan Everything") { scanner.start(rescanAll: true) }
                 } label: {
-                    Text(scanner.lastScan == nil ? "Scan Library" : "Resume Scan")
+                    Text(scanner.canResume ? "Resume Scan" : "Scan Library")
                 } primaryAction: {
                     scanner.start()
                 }
@@ -147,6 +152,9 @@ struct UpgradesScreen: View {
                 Button("Replace…") { confirming = c }.buttonStyle(.borderedProminent)
                 Menu {
                     Button("Reveal Current File") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: c.path)]) }
+                    if c.status == .failed {
+                        Button("Redownload…") { redownload = c }
+                    }
                     Button("Ignore") { scanner.ignore(c) }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).fixedSize()
@@ -160,5 +168,50 @@ struct UpgradesScreen: View {
         }
         .controlSize(.small)
         .padding(.vertical, 4)
+    }
+}
+
+/// Replace a file even though the new audio didn't match it.
+struct RedownloadSheet: View {
+    @Environment(QueueController.self) private var controller
+    @Environment(\.dismiss) private var dismiss
+    let candidate: UpgradeCandidate
+    @State private var link = ""
+
+    private var pasted: String { link.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var pastedURL: URL? {
+        guard let u = URL(string: pasted), ["http", "https"].contains(u.scheme?.lowercased()), u.host != nil else { return nil }
+        return u
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Redownload \(candidate.title)?").font(.title3.weight(.semibold))
+            Label(candidate.message ?? "The new audio didn't pass the checks.", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text("This skips the length and fingerprint match, so you may get a different recording. Crate downloads and checks the new file first, copies your tags and artwork, then moves \(URL(fileURLWithPath: candidate.path).lastPathComponent) to the Trash.")
+            Text("rekordbox: cues, loops, beat grids and play history may not carry over or line up.").foregroundStyle(.secondary)
+            HStack {
+                Text("Source: \(pasted.isEmpty ? candidate.pick.label : "your link")").lineLimit(1)
+                Spacer()
+                Button("Listen") { if let u = pasted.isEmpty ? URL(string: candidate.pick.url) : pastedURL { NSWorkspace.shared.open(u) } }
+                    .disabled(!pasted.isEmpty && pastedURL == nil)
+            }
+            TextField("Use another link instead (optional)", text: $link).textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Redownload and Replace") {
+                    let url = pasted.isEmpty ? nil : pastedURL?.absoluteString
+                    Task { await controller.upgrades.replace(candidate, anyway: true, from: url) }
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!pasted.isEmpty && pastedURL == nil)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(20)
+        .frame(width: 480)
     }
 }

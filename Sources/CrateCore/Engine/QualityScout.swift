@@ -31,14 +31,21 @@ public enum QualityScout {
     /// ceiling); `margin` is how much better a pick must be.
     public static func findBetter(for meta: TrackMetadata, baseline: Int? = nil, margin: Int = 1, trustArtists: Bool = true,
                                   handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async -> Pick? {
+        try? await search(for: meta, baseline: baseline, margin: margin, trustArtists: trustArtists, handle: handle, log: log)
+    }
+
+    /// Like `findBetter`, but a search that couldn't run throws instead of
+    /// looking like "nothing better found".
+    public static func search(for meta: TrackMetadata, baseline: Int? = nil, margin: Int = 1, trustArtists: Bool = true,
+                              handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async throws -> Pick? {
         guard let duration = meta.duration else { return nil }
         let ceiling = baseline ?? youtubeMusicCeiling
         let wanted = Normalizer.keys(title: meta.title, artists: meta.artists, trustArtists: trustArtists)
         let artistTokens = Normalizer.artistTokens(meta.artists)
         let q = "\(meta.artists.first ?? meta.displayArtist) \(meta.taggedTitle)"
-        guard let r = try? await ProcessRunner.run(Paths.ytdlp.path, ["--flat-playlist", "-J", "--no-warnings", "scsearch8:\(q)"], handle: handle),
-              r.succeeded, let j = try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any],
-              let entries = j["entries"] as? [[String: Any]] else { return nil }
+        let r = try await ProcessRunner.runChecked(Paths.ytdlp.path, ["--flat-playlist", "-J", "--no-warnings", "scsearch8:\(q)"], handle: handle)
+        guard let j = try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any],
+              let entries = j["entries"] as? [[String: Any]] else { throw ResolveError.engine("SoundCloud search gave no readable answer") }
 
         // Same recording: length within 3 s, uploader is one of the artists,
         // and the title (with its version label) matches.
@@ -55,9 +62,9 @@ public enum QualityScout {
         }
 
         // Inspect what that upload actually offers.
-        guard let d = try? await ProcessRunner.run(Paths.ytdlp.path, ["-J", "--no-warnings", url], handle: handle), d.succeeded,
-              let info = try? JSONSerialization.jsonObject(with: Data(d.stdout.utf8)) as? [String: Any],
-              let formats = info["formats"] as? [[String: Any]] else { return nil }
+        let d = try await ProcessRunner.runChecked(Paths.ytdlp.path, ["-J", "--no-warnings", url], handle: handle)
+        guard let info = try? JSONSerialization.jsonObject(with: Data(d.stdout.utf8)) as? [String: Any],
+              let formats = info["formats"] as? [[String: Any]] else { throw ResolveError.engine("SoundCloud gave no formats for this track") }
         let page = (info["webpage_url"] as? String) ?? url
         var pick: Pick?
         for f in formats {

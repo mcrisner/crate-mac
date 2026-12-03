@@ -12,10 +12,31 @@ public struct UpgradeCandidate: Codable, Identifiable, Hashable, Sendable {
     public var pick: QualityScout.Pick
     public var status: Status = .found
     public var message: String?
+    /// Extra warning after a replacement (playlist not updated).
+    public var note: String?
 
     public init(path: String, title: String, artist: String, current: String, currentScore: Int, pick: QualityScout.Pick) {
         self.path = path; self.title = title; self.artist = artist
         self.current = current; self.currentScore = currentScore; self.pick = pick
+    }
+}
+
+extension UpgradeCandidate {
+    /// File name of the replacement, if there is one.
+    public var newFileName: String? {
+        guard status == .replaced, let m = message, let r = m.range(of: "New file: ") else { return nil }
+        return String(m[r.upperBound...])
+    }
+
+    public var newFileURL: URL? {
+        newFileName.map { URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent($0) }
+    }
+
+    /// "A, B" instead of a tag's "A/B", only where the file name shows it's
+    /// several artists (so AC/DC stays AC/DC). Tags are never changed.
+    public var displayArtist: String {
+        let commas = artist.replacingOccurrences(of: "/", with: ", ")
+        return URL(fileURLWithPath: path).lastPathComponent.hasPrefix(commas) ? commas : artist
     }
 }
 
@@ -31,25 +52,27 @@ public final class UpgradeScanner {
     public private(set) var total = 0
     public private(set) var current: String?
     public private(set) var lastScan: Date?
-    /// Replace each upgrade as soon as the scan finds it (same checks as Replace).
+    public private(set) var memory = ScanMemory()
+    /// Replace each upgrade as soon as the scan finds it (same checks as
+    /// Replace). Remembered across launches.
     public var autoReplace: Bool {
-        get { UserDefaults.standard.bool(forKey: "upgradesAutoReplace") }
-        set { UserDefaults.standard.set(newValue, forKey: "upgradesAutoReplace") }
+        didSet { defaults.set(autoReplace, forKey: "upgradesAutoReplace") }
     }
-
     /// Told about every replaced file, so playlists can follow it.
     var onReplaced: ((String, String) async throws -> Void)?
 
     private let index: LibraryIndex
+    private let defaults: UserDefaults
+    private let stateURL: URL
+    private let logURL: URL
     private var task: Task<Void, Never>?
-    /// path → mtime of files already checked, so a scan resumes where it left off.
-    private var checked: [String: Double] = [:]
 
-    static var stateURL: URL { Paths.appSupport.appendingPathComponent("upgrades.json") }
+    public nonisolated static let defaultStateURL = Paths.appSupport.appendingPathComponent("upgrades.json")
 
     struct State: Codable {
         var candidates: [UpgradeCandidate]
-        var checked: [String: Double]
+        var checked: [String: Double]?   // read from older versions only
+        var memory: ScanMemory?
         var lastScan: Date?
     }
 
@@ -58,45 +81,71 @@ public final class UpgradeScanner {
     /// Files at or above this many kbps aren't worth checking.
     static let skipAbove = 256
 
-    public init(index: LibraryIndex) {
+    public init(index: LibraryIndex, stateURL: URL = UpgradeScanner.defaultStateURL, defaults: UserDefaults = .standard) {
         self.index = index
-        if let d = try? Data(contentsOf: Self.stateURL), let s = try? JSONDecoder().decode(State.self, from: d) {
-            candidates = s.candidates
-            checked = s.checked
+        self.stateURL = stateURL
+        self.defaults = defaults
+        self.logURL = stateURL.deletingPathExtension().appendingPathExtension("log")
+        autoReplace = defaults.bool(forKey: "upgradesAutoReplace")
+        if let d = try? Data(contentsOf: stateURL), let s = try? JSONDecoder().decode(State.self, from: d) {
+            // A replace interrupted by quitting goes back to waiting.
+            candidates = s.candidates.map { c in
+                var c = c
+                if c.status == .replacing { c.status = .found; c.message = nil }
+                return c
+            }
+            memory = s.memory ?? ScanMemory(checked: s.checked ?? [:])
             lastScan = s.lastScan
         }
     }
 
     public var found: [UpgradeCandidate] { candidates.filter { $0.status != .ignored && $0.status != .replaced } }
+    /// Rows Clear removes.
+    public var clearable: [UpgradeCandidate] { candidates.filter { $0.status == .replaced || $0.status == .failed } }
+    public var canResume: Bool { memory.interrupted }
+    public var busy: Bool { scanning || replacingAll || candidates.contains { $0.status == .replacing } }
+
+    /// Removes finished rows. Waiting rows, ignored files and scan memory stay.
+    public func clear() {
+        candidates.removeAll { $0.status == .replaced || $0.status == .failed }
+        replaceAllSummary = nil
+        save()
+    }
 
     public func start(rescanAll: Bool = false) {
         guard !scanning else { return }
-        if rescanAll { checked = [:] }
         scanning = true
-        task = Task { [weak self] in await self?.run() }
+        task = Task { [weak self] in await self?.run(rescanAll: rescanAll) }
     }
 
-    public func stop() {
-        task?.cancel()
+    public func stop() { task?.cancel() }
+
+    static func mtime(_ path: String) -> Double? {
+        ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970
     }
 
-    private func run() async {
-        defer { scanning = false; current = nil; lastScan = Date(); save() }
+    private func run(rescanAll: Bool) async {
         let files = await index.allFiles().filter { f in
             let codec = (f.codec ?? "").lowercased()
             if ["flac", "alac", "aiff", "wav"].contains(codec) { return false }
             return (f.bitrate ?? 0) / 1000 < Self.skipAbove
         }
-        var tags: [String: TagRecord] = [:]
-        try? await Tagger.read(files.map(\.path)) { tags[$0.path] = $0 }
+        memory.begin(rescan: rescanAll ? files.map(\.path) : nil)
+        save()
+        let ignored = Set(candidates.filter { $0.status == .ignored }.map(\.path))
         let todo = files.filter { f in
-            guard let mtime = tags[f.path]?.mtime else { return true }
-            return checked[f.path] != mtime
+            guard let m = Self.mtime(f.path), !memory.isScanned(f.path, mtime: m) else { return false }
+            // Ignored files are only looked at again by Rescan Everything.
+            return memory.rescanLeft.contains(f.path) || !ignored.contains(f.path)
         }
+        var tags: [String: TagRecord] = [:]
+        try? await Tagger.read(todo.map(\.path)) { tags[$0.path] = $0 }
         total = files.count
         scanned = files.count - todo.count
         for f in todo {
             if Task.isCancelled { break }
+            // Read before searching, so a file edited meanwhile is scanned again.
+            guard let mtime = Self.mtime(f.path) else { memory.searchFailed(f.path); scanned += 1; continue }
             let rec = tags[f.path]
             let fileName = URL(fileURLWithPath: f.path).deletingPathExtension().lastPathComponent
             let title = rec?.title ?? fileName
@@ -107,19 +156,30 @@ public final class UpgradeScanner {
             meta.duration = f.duration
             // Lossless always counts; lossy must be at least ~25% better.
             let margin = max(24, score / 4)
-            if let pick = await QualityScout.findBetter(for: meta, baseline: score, margin: margin, trustArtists: false, handle: nil, log: { _ in }) {
-                let codec = (f.codec ?? "?").uppercased()
-                let c = UpgradeCandidate(path: f.path, title: title, artist: artists.joined(separator: ", "),
-                                         current: "\(codec) \(score)", currentScore: score, pick: pick)
-                candidates.removeAll { $0.path == f.path }
-                candidates.append(c)
-                if autoReplace { await replace(c) }
+            do {
+                let pick = try await QualityScout.search(for: meta, baseline: score, margin: margin, trustArtists: false, handle: nil, log: { _ in })
+                memory.mark(f.path, mtime: mtime)
+                if let pick, !candidates.contains(where: { $0.path == f.path && $0.status == .replacing }) {
+                    let c = UpgradeCandidate(path: f.path, title: title, artist: artists.joined(separator: ", "),
+                                             current: "\((f.codec ?? "?").uppercased()) \(score)", currentScore: score, pick: pick)
+                    candidates.removeAll { $0.path == f.path }
+                    candidates.append(c)
+                    save()
+                    if autoReplace, !Task.isCancelled { await replace(c) }
+                }
+            } catch {
+                if Task.isCancelled || error is CancellationError { break }
+                memory.searchFailed(f.path)
             }
-            checked[f.path] = rec?.mtime ?? 0
             scanned += 1
-            if scanned % 10 == 0 { save() }
+            save()
             try? await Task.sleep(for: .seconds(Self.pause))
         }
+        if !Task.isCancelled { memory.finish() }
+        scanning = false
+        current = nil
+        lastScan = Date()
+        save()
     }
 
     public private(set) var replacingAll = false
@@ -161,86 +221,39 @@ public final class UpgradeScanner {
 
     public func ignore(_ c: UpgradeCandidate) {
         update(c.path) { $0.status = .ignored }
+        save()
     }
 
-    /// Replaces one file you approved: downloads the better source to
-    /// staging, checks it is the same recording (length within 3 s and the
-    /// audio fingerprint matches your file), copies your file's tags and
-    /// artwork onto it, moves your old file to the Trash, and puts the new
-    /// file in the library under the same name. If anything fails, your file
-    /// is left exactly as it was.
-    public func replace(_ c: UpgradeCandidate) async {
-        update(c.path) { $0.status = .replacing; $0.message = "Downloading and checking…" }
+    /// Replaces one file you approved. With `anyway`, the length and
+    /// fingerprint match is skipped (Redownload); everything else still
+    /// applies. If anything fails, your file is left exactly as it was.
+    public func replace(_ c: UpgradeCandidate, anyway: Bool = false, from link: String? = nil) async {
+        guard let cur = candidates.first(where: { $0.path == c.path }), cur.status == .found || cur.status == .failed else { return }
+        var c = c
+        if let link { c.pick = QualityScout.Pick(url: link, format: "download/bestaudio[ext=m4a]", label: "pasted link", score: 0) }
+        update(c.path) { $0.status = .replacing; $0.message = anyway ? "Downloading…" : "Downloading and checking…" }
         do {
-            let dst = try await Self.performReplace(c)
-            let when = Date().formatted(date: .abbreviated, time: .shortened)
-            update(c.path) { $0.status = .replaced; $0.message = "Replaced \(when). Old file is in the Trash. New file: \(dst.lastPathComponent)" }
+            let dst = try await FileReplacer().replace(old: URL(fileURLWithPath: c.path), title: c.title, artist: c.artist, pick: c.pick, matchAudio: !anyway)
+            update(c.path) { $0.status = .replaced; $0.pick = c.pick; $0.message = "Replaced. New file: \(dst.lastPathComponent)" }
+            memory.replaced(c.path, with: dst.path, mtime: Self.mtime(dst.path) ?? 0)
+            save()
             do { try await onReplaced?(c.path, dst.path) } catch {
-                update(c.path) { $0.message = ($0.message ?? "") + ". rekordbox playlist not updated: \(error.localizedDescription)" }
+                update(c.path) { $0.note = "rekordbox playlist not updated: \(error.localizedDescription)" }
             }
-            log("Replaced \(URL(fileURLWithPath: c.path).lastPathComponent) (\(c.current)) with \(dst.lastPathComponent) (\(c.pick.label)) from \(c.pick.url); original in Trash")
+            log("\(anyway ? "Redownloaded" : "Replaced") \(URL(fileURLWithPath: c.path).lastPathComponent) (\(c.current)) with \(dst.lastPathComponent) (\(c.pick.label)) from \(c.pick.url); original in Trash")
         } catch {
-            update(c.path) { $0.status = .failed; $0.message = error.localizedDescription }
+            if Task.isCancelled || error is CancellationError {
+                update(c.path) { $0.status = cur.status; $0.message = cur.message }
+            } else {
+                update(c.path) { $0.status = .failed; $0.message = error.localizedDescription }
+            }
         }
         save()
     }
 
-    /// The replace itself: download to staging, check it's the same
-    /// recording (length within 3 s, fingerprint match), copy tags and
-    /// artwork, move the old file to the Trash, put the new one in its place.
-    /// Throws before touching the old file if any check fails.
-    public static func performReplace(_ c: UpgradeCandidate) async throws -> URL {
-        let staging = Paths.staging.appendingPathComponent("upgrade-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: staging) }
-        let old = URL(fileURLWithPath: c.path)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        let result = try await QualityScout.download(c.pick, into: staging, handle: nil, progress: { _ in }, log: { _ in })
-        let newProbe = try await Probe.probe(result.file)
-        let oldProbe = try await Probe.probe(old)
-        guard abs(newProbe.duration - oldProbe.duration) <= 3 else {
-            throw ResolveError.notFound(String(format: "Lengths differ (%.0f s vs your %.0f s); not the same edit", newProbe.duration, oldProbe.duration))
-        }
-        if ["opus", "vorbis"].contains(newProbe.codec) { throw ResolveError.notFound("Upgrade came as Opus; skipped") }
-        if Paths.tool("fpcalc") != nil {
-            let a = try await Fingerprint.compute(result.file)
-            let b = try await Fingerprint.compute(old)
-            let sim = Fingerprint.similarity(a, b)
-            guard sim >= 0.82 else { throw ResolveError.notFound(String(format: "Audio doesn't match your file (%.0f%% similar)", sim * 100)) }
-        }
-        var rec: TagRecord?
-        try await Tagger.read([old.path]) { rec = $0 }
-        var meta = TrackMetadata(title: rec?.title ?? c.title, artists: [rec?.artist ?? c.artist], sourceURL: c.pick.url, source: .soundcloud)
-        meta.album = rec?.album
-        meta.albumArtist = rec?.album_artist
-        meta.genre = rec?.genre
-        meta.date = rec?.date
-        meta.isrc = rec?.isrc
-        meta.trackNumber = rec?.track.flatMap { Int($0) }
-        meta.discNumber = rec?.disc.flatMap { Int($0) }
-        let art = staging.appendingPathComponent("cover.jpg")
-        if let ffmpeg = Paths.tool("ffmpeg") {
-            _ = try? await ProcessRunner.run(ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", old.path, "-an", "-frames:v", "1", art.path])
-        }
-        var comment = rec?.comment ?? ""
-        comment += (comment.isEmpty ? "" : " | ") + "Upgraded to \(c.pick.label) from \(c.pick.url) by Crate"
-        _ = try await Tagger.write(meta, comment: comment, artwork: FileManager.default.fileExists(atPath: art.path) ? art : nil, to: result.file)
-
-        var trashed: NSURL?
-        try FileManager.default.trashItem(at: old, resultingItemURL: &trashed)
-        let dst = old.deletingPathExtension().appendingPathExtension(result.file.pathExtension.lowercased())
-        do {
-            guard !FileManager.default.fileExists(atPath: dst.path) else { throw CocoaError(.fileWriteFileExists) }
-            try FileManager.default.moveItem(at: result.file, to: dst)
-        } catch {
-            if let t = trashed as URL? { try? FileManager.default.moveItem(at: t, to: old) }
-            throw error
-        }
-        return dst
-    }
-
     /// Every replacement is appended to upgrades.log in Crate's folder.
     private func log(_ line: String) {
-        let url = Paths.appSupport.appendingPathComponent("upgrades.log")
+        let url = logURL
         let entry = "\(ISO8601DateFormatter().string(from: Date())) \(line)\n"
         if let h = try? FileHandle(forWritingTo: url) {
             h.seekToEndOfFile(); h.write(Data(entry.utf8)); try? h.close()
@@ -255,7 +268,7 @@ public final class UpgradeScanner {
     }
 
     private func save() {
-        let s = State(candidates: candidates, checked: checked, lastScan: lastScan)
-        if let d = try? JSONEncoder().encode(s) { try? d.write(to: Self.stateURL, options: .atomic) }
+        let s = State(candidates: candidates, checked: nil, memory: memory, lastScan: lastScan)
+        if let d = try? JSONEncoder().encode(s) { try? d.write(to: stateURL, options: .atomic) }
     }
 }
