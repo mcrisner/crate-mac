@@ -147,7 +147,9 @@ public final class UpgradeScanner {
 
     private func run(rescanAll: Bool) async {
         defer { starting = false }
-        let files = await index.allFiles().filter { f in
+        // Every file counts; ones already good enough pass without a search.
+        let all = await index.allFiles()
+        let files = all.filter { f in
             let codec = (f.codec ?? "").lowercased()
             if ["flac", "alac", "aiff", "wav"].contains(codec) { return false }
             return (f.bitrate ?? 0) / 1000 < Self.skipAbove
@@ -164,15 +166,15 @@ public final class UpgradeScanner {
             // Nothing to do: no progress flash, just say so.
             memory.finish()
             lastScan = Date()
-            setNotice(files.isEmpty ? "No files need checking" : "All \(files.count) files already scanned")
+            setNotice(all.isEmpty ? "No files to scan" : "All \(all.count) files already scanned")
             save()
             return
         }
         scanning = true
         var tags: [String: TagRecord] = [:]
         try? await Tagger.read(todo.map(\.path)) { tags[$0.path] = $0 }
-        total = files.count
-        scanned = files.count - todo.count
+        total = all.count
+        scanned = all.count - todo.count
         for f in todo {
             if Task.isCancelled { break }
             // Read before searching, so a file edited meanwhile is scanned again.
