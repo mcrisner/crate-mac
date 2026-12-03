@@ -31,7 +31,7 @@ struct UpgradesScreen: View {
             header.padding(16)
             if listed.isEmpty {
                 TopMessage(scanner.scanning ? "Scanning…" : "No upgrades listed", symbol: "arrow.up.circle",
-                           text: "Crate looks for the same recording on the artist's SoundCloud at clearly higher quality.")
+                           text: "Crate looks for the same recording in higher quality")
             } else {
                 FilterBar(options: Filter.allCases.map { ($0, $0.rawValue) }, selection: $filter)
                     .overlay(alignment: .trailing) {
