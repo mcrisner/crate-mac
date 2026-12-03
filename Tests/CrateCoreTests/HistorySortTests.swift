@@ -7,11 +7,16 @@ final class HistorySortTests: XCTestCase {
     }
     func testEveryColumnBothWays() {
         let rows = [e("b", 1, .ready, q: "AAC 128"), e("a", 3, .alreadyInLibrary), e("C", 2, .cancelled, q: "AAC 160")]
-        func t(_ c: HistorySort.Column, _ asc: Bool) -> [String] { rows.sorted(using: HistorySort(c, ascending: asc).comparators).map(\.title) }
+        func t(_ c: HistorySort.Column, _ asc: Bool) -> [String] { HistorySort(c, ascending: asc).sorted(rows).map(\.title) }
         XCTAssertEqual(t(.date, false), ["a", "C", "b"]); XCTAssertEqual(t(.date, true), ["b", "C", "a"])
         XCTAssertEqual(t(.title, true), ["a", "b", "C"]); XCTAssertEqual(t(.artist, false), ["C", "b", "a"])
         XCTAssertEqual(t(.quality, true), ["a", "b", "C"]); XCTAssertEqual(t(.result, true), ["a", "C", "b"])
         XCTAssertEqual(t(.source, true), ["a", "C", "b"], "ties: newest first")
+    }
+    func testFast() {
+        let rows = (0..<5000).map { e("Track \($0 * 7919 % 5000)", Double($0)) }
+        let t = Date(); _ = HistorySort(.title, ascending: true).sorted(rows)
+        XCTAssertLessThan(Date().timeIntervalSince(t), 1)
     }
     func testRememberedAndReadBack() {
         let name = "crate-tests-\(UUID().uuidString)", d = UserDefaults(suiteName: name)!
@@ -19,7 +24,7 @@ final class HistorySortTests: XCTestCase {
         XCTAssertEqual(HistorySort.load(d), HistorySort(.date, ascending: false))
         for c in HistorySort.Column.allCases { for a in [true, false] {
             let s = HistorySort(c, ascending: a); s.save(d)
-            XCTAssertEqual(HistorySort.load(d), s); XCTAssertEqual(HistorySort(s.comparators), s)
+            XCTAssertEqual(HistorySort.load(d), s)
         } }
     }
 }

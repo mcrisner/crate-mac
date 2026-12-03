@@ -22,6 +22,11 @@ public struct UpgradeCandidate: Codable, Identifiable, Hashable, Sendable {
 }
 
 extension UpgradeCandidate {
+    /// Skipped because it isn't the same audio; a plain Replace would only fail again.
+    public var wasMismatch: Bool {
+        status == .failed && (message?.hasPrefix("Lengths differ") == true || message?.hasPrefix("Audio doesn't match") == true)
+    }
+
     /// File name of the replacement, if there is one.
     public var newFileName: String? {
         guard status == .replaced, let m = message, let r = m.range(of: "New file: ") else { return nil }

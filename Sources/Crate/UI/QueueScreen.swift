@@ -44,17 +44,17 @@ struct QueueScreen: View {
                         let members = controller.items(in: batch)
                         let visible = controller.visibleItems(in: batch)
                         if !visible.isEmpty {
-                            Section {
-                                ForEach(visible) { item in QueueRow(item: item).tag(item.id) }
-                            } header: {
-                                BatchHeader(batch: batch, members: members)
-                            }
+                            BatchHeader(batch: batch, members: members)
+                                .listRowSeparator(.hidden)
+                                .selectionDisabled()
+                            ForEach(visible) { item in QueueRow(item: item).tag(item.id) }
                         }
                     }
                     let singles = controller.activeItems.filter { $0.batchID == nil }
                     if !singles.isEmpty {
                         if controller.batches.contains(where: { !controller.visibleItems(in: $0).isEmpty }) {
-                            Section("Tracks") { ForEach(singles) { item in QueueRow(item: item).tag(item.id) } }
+                            ListHeading(title: "Tracks")
+                            ForEach(singles) { item in QueueRow(item: item).tag(item.id) }
                         } else {
                             ForEach(singles) { item in QueueRow(item: item).tag(item.id) }
                         }
@@ -68,17 +68,14 @@ struct QueueScreen: View {
         .toolbar {
             ToolbarItemGroup {
                 if clipboardHasLink {
-                    Button { pasteFromClipboard() } label: { Label("Paste Link", systemImage: "doc.on.clipboard") }
-                        .labelStyle(.titleAndIcon)
+                    Button { pasteFromClipboard() } label: { Label("Paste Link", systemImage: "doc.on.clipboard").toolbarLabel() }
                         .help("Add the link on the clipboard")
                 }
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
-                } label: { Label("Library", systemImage: "folder") }
-                    .labelStyle(.titleAndIcon)
+                } label: { Label("Library", systemImage: "folder").toolbarLabel() }
                     .help("Show the library folder in Finder")
-                Button { showRekordbox = true } label: { Label("rekordbox", systemImage: "music.note.list") }
-                    .labelStyle(.titleAndIcon)
+                Button { showRekordbox = true } label: { Label("rekordbox", systemImage: "music.note.list").toolbarLabel() }
                     .help("How to bring Crate playlists into rekordbox")
             }
         }

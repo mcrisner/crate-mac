@@ -60,6 +60,12 @@ struct RootView: View {
             // changes the column's size limits while it updates.
             .frame(minWidth: 520, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
         }
+        .confirmationDialog("Clear history?", isPresented: Binding(get: { controller.askClearHistory }, set: { controller.askClearHistory = $0 }), titleVisibility: .visible) {
+            Button("Clear \(controller.history.count) Entries", role: .destructive) { controller.clearHistory() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This empties the History list and can't be undone. Your files and playlists aren't affected.")
+        }
         .sheet(isPresented: $showSetup) { SetupView().environment(controller) }
         .onChange(of: controller.attentionItems.isEmpty) { _, empty in
             if empty && selection == .attention { selection = .queue }

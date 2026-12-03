@@ -16,6 +16,10 @@ final class SearchModel {
         didSet { UserDefaults.standard.set(source.rawValue, forKey: "searchSource") }
     }
     var term = ""
+    /// Which source the results on screen came from. They stay, dimmed, until
+    /// the new source answers, so switching doesn't blank the page.
+    var shownSource = SearchSource.apple
+    var stale: Bool { shownSource != source && !isEmpty }
     var songs: [TrackMetadata] = []
     var collections: [CollectionRef] = []
     var people: [CollectionRef] = []
@@ -67,7 +71,7 @@ final class SearchModel {
         run += 1
         let mine = run, src = source
         let q = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { searching = false; clear(); return }
+        guard !q.isEmpty else { searching = false; clear(); shownSource = src; return }
         task = Task {
             let key = src.rawValue + "|" + q.lowercased()
             var hit = cache[key]
@@ -78,7 +82,7 @@ final class SearchModel {
                 guard mine == run, q.count > 1 else { return }
             }
             guard mine == run else { return }
-            searching = true
+            if hit == nil { searching = true }
             do {
                 var s: [TrackMetadata] = [], c: [CollectionRef] = [], p: [CollectionRef] = [], a: [AppleSearch.Artist] = []
                 if let h = hit {
@@ -97,17 +101,18 @@ final class SearchModel {
                     cache[key] = Cached(songs: s, collections: c, people: p, artists: a)
                 }
                 clear()
+                shownSource = src
                 songs = s; collections = c; people = p; appleArtists = a
                 searched = true
                 searching = false
-                for m in s {
-                    let match = await controller.libraryMatch(m)
-                    guard mine == run else { return }
-                    matches[m.sourceURL] = match
-                }
+                var found: [String: LibraryMatch] = [:]
+                for m in s { found[m.sourceURL] = await controller.libraryMatch(m) }
+                guard mine == run else { return }
+                matches = found
             } catch {
                 guard mine == run else { return }
                 clear()
+                shownSource = src
                 searching = false
                 self.error = error.localizedDescription
             }
@@ -125,8 +130,7 @@ struct SearchScreen: View {
         NavigationStack(path: $model.path) {
             VStack(spacing: 0) {
                 searchField.padding(16)
-                if !model.isEmpty { kinds }
-                content
+                SearchResults(model: model)
             }
             .navigationTitle("Search")
             .navigationDestination(for: CollectionRef.self) { ref in
@@ -134,28 +138,9 @@ struct SearchScreen: View {
             }
             .navigationDestination(for: AppleSearch.Artist.self) { ArtistDetail(artist: $0) }
             .toolbar {
-                // Source switch in the toolbar, like the Music app's scope control.
-                ToolbarItem(placement: .principal) {
-                    Picker("Search in", selection: $model.source) {
-                        ForEach(SearchSource.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    if !model.selected.isEmpty {
-                        Button {
-                            controller.enqueue(model.songs.filter { model.selected.contains($0.sourceURL) })
-                            model.selected = []
-                        } label: {
-                            Label("Download \(model.selected.count) Selected", systemImage: "arrow.down.circle")
-                        }
-                        .labelStyle(.titleAndIcon)
-                    }
-                }
+                ToolbarItem(placement: .principal) { SourcePicker(model: model) }
+                ToolbarItem(placement: .primaryAction) { DownloadSelected(model: model) }
             }
-            .onChange(of: model.source) { _, _ in model.clear(); model.warm(); model.search(controller, now: true) }
             .onAppear { focused = true; model.warm() }
         }
     }
@@ -179,21 +164,82 @@ struct SearchScreen: View {
         .padding(14)
         .glassPanel(cornerRadius: 18)
     }
+}
 
-    /// Jump straight to one kind of result.
-    private var kinds: some View {
-        Picker("Show", selection: Binding(get: { model.shown }, set: { model.show = $0 })) {
-            Text("All").tag(SearchShow.all)
-            if !model.songs.isEmpty { Text("\(model.source == .soundcloud ? "Tracks" : "Songs") (\(model.songs.count))").tag(SearchShow.songs) }
-            if model.artistCount > 0 { Text("Artists (\(model.artistCount))").tag(SearchShow.artists) }
-            if !model.collections.isEmpty { Text("\(model.source == .soundcloud ? "Sets" : "Albums") (\(model.collections.count))").tag(SearchShow.albums) }
-        }
-        .pickerStyle(.segmented).labelsHidden().fixedSize()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.bottom, 8)
+/// The source switch. The highlight moves on its own first; the search
+/// follows a moment later, so rebuilding the list can't hold it up.
+private struct SourcePicker: View {
+    @Environment(QueueController.self) private var controller
+    let model: SearchModel
+    @State private var picked: SearchSource
+
+    init(model: SearchModel) {
+        self.model = model
+        _picked = State(initialValue: model.source)
     }
 
+    var body: some View {
+        Picker("Search in", selection: $picked) {
+            ForEach(SearchSource.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .task(id: picked) {
+            guard picked != model.source else { return }
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            model.source = picked
+            model.selected = []
+            model.warm()
+            model.search(controller, now: true)
+        }
+    }
+}
+
+private struct DownloadSelected: View {
+    @Environment(QueueController.self) private var controller
+    let model: SearchModel
+
+    var body: some View {
+        if !model.selected.isEmpty {
+            Button {
+                controller.enqueue(model.songs.filter { model.selected.contains($0.sourceURL) })
+                model.selected = []
+            } label: {
+                Label("Download \(model.selected.count) Selected", systemImage: "arrow.down.circle").toolbarLabel()
+            }
+        }
+    }
+}
+
+private struct SearchResults: View {
+    @Environment(QueueController.self) private var controller
+    @Bindable var model: SearchModel
+
+    private var soundcloud: Bool { model.shownSource == .soundcloud }
     private func showing(_ k: SearchShow) -> Bool { model.shown == .all || model.shown == k }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !model.isEmpty {
+                FilterBar(options: kinds, selection: Binding(get: { model.shown }, set: { model.show = $0 }))
+            }
+            content
+        }
+        .opacity(model.stale ? 0.45 : 1)
+        .allowsHitTesting(!model.stale)
+        .transaction { $0.animation = nil }
+    }
+
+    /// Jump straight to one kind of result.
+    private var kinds: [(value: SearchShow, title: String)] {
+        var k: [(value: SearchShow, title: String)] = [(.all, "All")]
+        if !model.songs.isEmpty { k.append((.songs, "\(soundcloud ? "Tracks" : "Songs") (\(model.songs.count))")) }
+        if model.artistCount > 0 { k.append((.artists, "Artists (\(model.artistCount))")) }
+        if !model.collections.isEmpty { k.append((.albums, "\(soundcloud ? "Sets" : "Albums") (\(model.collections.count))")) }
+        return k
+    }
 
     @ViewBuilder private var content: some View {
         if let error = model.error {
@@ -205,40 +251,33 @@ struct SearchScreen: View {
         } else {
             List {
                 if !model.songs.isEmpty, showing(.songs) {
-                    Section(model.source == .soundcloud ? "Tracks" : "Songs") {
-                        ForEach(model.songs, id: \.sourceURL) { song in
-                            TrackRow(track: song, selected: model.selected.contains(song.sourceURL), match: model.matches[song.sourceURL] ?? .none,
-                                     showAlbum: model.source != .soundcloud) { on in
-                                if on { model.selected.insert(song.sourceURL) } else { model.selected.remove(song.sourceURL) }
-                            } download: {
-                                controller.enqueue([song])
-                            }
+                    if model.shown == .all { ListHeading(title: soundcloud ? "Tracks" : "Songs") }
+                    ForEach(model.songs, id: \.sourceURL) { song in
+                        TrackRow(track: song, selected: model.selected.contains(song.sourceURL), match: model.matches[song.sourceURL] ?? .none,
+                                 showAlbum: !soundcloud) { on in
+                            if on { model.selected.insert(song.sourceURL) } else { model.selected.remove(song.sourceURL) }
+                        } download: {
+                            controller.enqueue([song])
                         }
                     }
                 }
                 if !model.collections.isEmpty, showing(.albums) {
-                    Section(model.source == .soundcloud ? "Sets" : "Albums") {
-                        ForEach(model.collections) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
-                    }
+                    if model.shown == .all { ListHeading(title: soundcloud ? "Sets" : "Albums") }
+                    ForEach(model.collections) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
                 }
-                if !model.people.isEmpty, showing(.artists) {
-                    Section("Artists") {
-                        ForEach(model.people) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
-                    }
-                }
-                if !model.appleArtists.isEmpty, showing(.artists) {
-                    Section("Artists") {
-                        ForEach(model.appleArtists) { artist in
-                            NavigationLink(value: artist) {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "person.crop.circle.fill").font(.system(size: 36)).foregroundStyle(.tertiary).frame(width: 42, height: 42)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(artist.name).font(.body.weight(.medium))
-                                        if let g = artist.genre { Text(g).font(.callout).foregroundStyle(.secondary) }
-                                    }
+                if model.artistCount > 0, showing(.artists) {
+                    if model.shown == .all { ListHeading(title: "Artists") }
+                    ForEach(model.people) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
+                    ForEach(model.appleArtists) { artist in
+                        NavigationLink(value: artist) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "person.crop.circle.fill").font(.system(size: 36)).foregroundStyle(.tertiary).frame(width: 42, height: 42)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(artist.name).font(.body.weight(.medium))
+                                    if let g = artist.genre { Text(g).font(.callout).foregroundStyle(.secondary) }
                                 }
-                                .padding(.vertical, 3)
                             }
+                            .padding(.vertical, 3)
                         }
                     }
                 }
@@ -465,6 +504,6 @@ struct TrackRow: View {
     }
 
     private func thumb(_ url: URL?) -> URL? {
-        url.flatMap { URL(string: $0.absoluteString.replacingOccurrences(of: "3000x3000bb", with: "200x200bb")) }
+        url.flatMap { URL(string: $0.absoluteString.replacingOccurrences(of: "3000x3000bb", with: "200x200bb").replacingOccurrences(of: "ab67616d0000b273", with: "ab67616d00001e02")) }
     }
 }

@@ -76,3 +76,46 @@ struct Pill: View {
         .fixedSize()
     }
 }
+
+extension View {
+    /// Icon + text in a toolbar button, with room at both ends of the capsule.
+    func toolbarLabel() -> some View { labelStyle(.titleAndIcon).padding(.horizontal, 8) }
+}
+
+/// A row of filter buttons with even padding (segmented controls squeeze
+/// long titles against their edges).
+struct FilterBar<T: Hashable>: View {
+    let options: [(value: T, title: String)]
+    @Binding var selection: T
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(options, id: \.value) { o in
+                let on = o.value == selection
+                Button { selection = o.value } label: {
+                    Text(o.title).font(.callout.weight(.medium)).monospacedDigit().lineLimit(1)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .foregroundStyle(on ? Color.white : Color.primary)
+                        .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.bottom, 10)
+    }
+}
+
+/// A list heading without the gray band and cut-off line of a section header.
+struct ListHeading: View {
+    let title: String
+    var body: some View {
+        Text(title).font(.headline).foregroundStyle(.secondary)
+            .padding(.top, 8).padding(.bottom, 2)
+            .listRowSeparator(.hidden)
+            .selectionDisabled()
+    }
+}

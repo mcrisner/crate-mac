@@ -33,12 +33,7 @@ struct UpgradesScreen: View {
                 TopMessage(scanner.scanning ? "Scanning…" : "No upgrades listed", symbol: "arrow.up.circle",
                            text: "Crate looks for the same recording on the artist's SoundCloud at clearly higher quality.")
             } else {
-                Picker("Show", selection: $filter) {
-                    ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16).padding(.bottom, 8)
+                FilterBar(options: Filter.allCases.map { ($0, $0.rawValue) }, selection: $filter)
                 let rows = listed.filter(filter.includes)
                 if rows.isEmpty {
                     TopMessage("Nothing here", symbol: "line.3.horizontal.decrease.circle", text: "")
@@ -170,7 +165,7 @@ struct UpgradesScreen: View {
             switch c.status {
             case .found, .failed:
                 Button("Listen") { if let u = URL(string: c.pick.url) { NSWorkspace.shared.open(u) } }
-                Button("Replace…") { confirming = c }.buttonStyle(.borderedProminent)
+                Button("Replace…") { if c.wasMismatch { redownload = c } else { confirming = c } }.buttonStyle(.borderedProminent)
                 Menu {
                     Button("Reveal Current File") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: c.path)]) }
                     if c.status == .failed {

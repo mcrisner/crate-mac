@@ -19,6 +19,10 @@ struct CrateApp: App {
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .newItem) {
+                Button("Clear History…") { controller.askClearHistory = true }
+                    .disabled(controller.history.isEmpty)
+            }
         }
 
         Settings {

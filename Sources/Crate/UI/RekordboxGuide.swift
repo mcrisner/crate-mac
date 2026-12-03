@@ -31,16 +31,14 @@ struct RekordboxGuide: View {
             GroupBox("After each album or playlist") {
                 VStack(alignment: .leading, spacing: 8) {
                     step(1, "In rekordbox's tree view, click the refresh button on the **rekordbox xml** node.")
-                    step(2, "Open **Inbox**, right-click the playlist (it keeps its original name), and choose **Import Playlist**.")
-                    Text("Tracks that were already in your library are included, pointing at your existing files, so the playlist arrives complete.")
-                        .font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
+                    step(2, "Open **Inbox**, right-click the playlist, and choose **Import Playlist**.")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
             }
 
             GroupBox("Single tracks") {
-                Text("Single tracks don't go through the XML. Import the library folder in rekordbox (drag it onto Collection, or File › Import › Import Folder); rekordbox only adds files it doesn't already have.")
+                Text("Import the library folder in rekordbox (drag it onto Collection, or File › Import › Import Folder); rekordbox only adds files it doesn't already have.")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
             }

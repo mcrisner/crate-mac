@@ -13,31 +13,28 @@ public struct HistorySort: Codable, Equatable, Sendable {
     }
     public func save(_ d: UserDefaults = .standard) { d.set(try? JSONEncoder().encode(self), forKey: Self.key) }
 
-    public var comparators: [KeyPathComparator<HistoryEntry>] {
-        let o: SortOrder = ascending ? .forward : .reverse
-        let newest = KeyPathComparator(\HistoryEntry.date, order: .reverse)
-        switch column {
-        case .title: return [.init(\.title, comparator: .localizedStandard, order: o), newest]
-        case .artist: return [.init(\.artist, comparator: .localizedStandard, order: o), newest]
-        case .source: return [.init(\.sourceName, comparator: .localizedStandard, order: o), newest]
-        case .quality: return [.init(\.qualityName, comparator: .localizedStandard, order: o), newest]
-        case .result: return [.init(\.resultName, comparator: .localizedStandard, order: o), newest]
-        case .date: return [.init(\.date, order: o)]
+    /// Ties are newest first.
+    public func sorted(_ rows: [HistoryEntry]) -> [HistoryEntry] {
+        guard column != .date else { return rows.sorted { ascending ? $0.date < $1.date : $0.date > $1.date } }
+        let values = rows.map { e -> String in
+            switch column {
+            case .title: e.title
+            case .artist: e.artist
+            case .source: e.sourceName
+            case .quality: e.qualityName
+            case .result, .date: e.resultName
+            }
         }
-    }
-
-    /// Reads back the column the table header was clicked on.
-    public init(_ order: [KeyPathComparator<HistoryEntry>]) {
-        guard let f = order.first else { self.init(); return }
-        let c: Column = switch f.keyPath {
-        case \HistoryEntry.title: .title
-        case \HistoryEntry.artist: .artist
-        case \HistoryEntry.sourceName: .source
-        case \HistoryEntry.qualityName: .quality
-        case \HistoryEntry.resultName: .result
-        default: .date
+        // Compare each distinct text once, then sort plain numbers.
+        let distinct = Set(values).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        var rank: [String: Int] = [:]
+        var n = -1
+        for (i, v) in distinct.enumerated() {
+            if i == 0 || distinct[i - 1].localizedStandardCompare(v) != .orderedSame { n += 1 }
+            rank[v] = n
         }
-        self.init(c, ascending: f.order == .forward)
+        let keyed = zip(rows, values).map { (e: $0, k: rank[$1] ?? 0) }
+        return keyed.sorted { $0.k != $1.k ? (ascending ? $0.k < $1.k : $0.k > $1.k) : $0.e.date > $1.e.date }.map(\.e)
     }
 }
 

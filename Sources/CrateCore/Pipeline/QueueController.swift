@@ -26,6 +26,8 @@ public final class QueueController {
     public var installLog: [String] = []
     public private(set) var installing: DependencyID?
     public var lastNotice: String?
+    /// Set by the menu; the window asks before clearing.
+    public var askClearHistory = false
 
     public let index: LibraryIndex
     public let upgrades: UpgradeScanner
@@ -557,6 +559,12 @@ public final class QueueController {
             if sameName, let d1 = m.duration, let d2 = meta.duration { return abs(d1 - d2) <= AppSettings.durationTolerance }
             return false
         }
+    }
+
+    /// Empties the History list. Files and playlists aren't affected.
+    public func clearHistory() {
+        history = []
+        if let data = try? JSONEncoder().encode(history) { try? data.write(to: Paths.history, options: .atomic) }
     }
 
     func record(_ item: QueueItem) {
