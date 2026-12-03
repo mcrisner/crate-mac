@@ -50,11 +50,11 @@ struct AttentionScreen: View {
             Button {
                 Task { await controller.updateEngines() }
             } label: {
-                Label(controller.updatingEngines ? "Updating…" : "Update Engines", systemImage: "arrow.triangle.2.circlepath").toolbarLabel()
+                Label(controller.updatingEngines ? "Updating…" : "Update Engines", systemImage: "arrow.triangle.2.circlepath").toolbarLabel(last: false)
             }
             .disabled(controller.updatingEngines)
             .help("Upgrade spotDL, scdl and yt-dlp in Crate's environment")
-            Button { copy(exportText) } label: { Label("Copy as Text", systemImage: "doc.on.doc").toolbarLabel() }
+            Button { copy(exportText) } label: { Label("Copy as Text", systemImage: "doc.on.doc").toolbarLabel(first: false) }
                 .disabled(controller.attentionItems.isEmpty)
                 .help("Copy this list as plain text")
         }

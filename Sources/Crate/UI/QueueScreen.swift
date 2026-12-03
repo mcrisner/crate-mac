@@ -68,14 +68,14 @@ struct QueueScreen: View {
         .toolbar {
             ToolbarItemGroup {
                 if clipboardHasLink {
-                    Button { pasteFromClipboard() } label: { Label("Paste Link", systemImage: "doc.on.clipboard").toolbarLabel() }
+                    Button { pasteFromClipboard() } label: { Label("Paste Link", systemImage: "doc.on.clipboard").toolbarLabel(last: false) }
                         .help("Add the link on the clipboard")
                 }
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
-                } label: { Label("Library", systemImage: "folder").toolbarLabel() }
+                } label: { Label("Library", systemImage: "folder").toolbarLabel(first: !clipboardHasLink, last: false) }
                     .help("Show the library folder in Finder")
-                Button { showRekordbox = true } label: { Label("rekordbox", systemImage: "music.note.list").toolbarLabel() }
+                Button { showRekordbox = true } label: { Label("rekordbox", systemImage: "music.note.list").toolbarLabel(first: false) }
                     .help("How to bring Crate playlists into rekordbox")
             }
         }

@@ -78,8 +78,11 @@ struct Pill: View {
 }
 
 extension View {
-    /// Icon + text in a toolbar button, with room at both ends of the capsule.
-    func toolbarLabel() -> some View { labelStyle(.titleAndIcon).padding(.horizontal, 8) }
+    /// Icon + text in a toolbar button. Only the outer ends of a shared
+    /// capsule need extra room; buttons inside it are already spaced apart.
+    func toolbarLabel(first: Bool = true, last: Bool = true) -> some View {
+        labelStyle(.titleAndIcon).padding(.leading, first ? 8 : 0).padding(.trailing, last ? 8 : 0)
+    }
 }
 
 /// A row of filter buttons with even padding (segmented controls squeeze
