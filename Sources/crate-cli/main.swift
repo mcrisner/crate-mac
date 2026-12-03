@@ -21,6 +21,13 @@ func main() async {
         let plan = PlaylistRepair.plan(lists, recorded: rec) { fm.fileExists(atPath: $0) }
         print("recorded replacements: \(rec.count); paths to remap: \(plan.moves.count)")
         for r in plan.rows { print("\(r.name): \(r.total) tracks, missing \(r.missingBefore) → \(r.missingAfter)"); r.unresolved.forEach { print("    unresolved: \($0)") } }
+        if args.contains("--strip-dates") {
+            for (a, b) in zip(lists, RekordboxXML.withoutDates(lists)) where a.name != b.name { print("rename: \(a.name) → \(b.name)") }
+            if args.contains("--apply") {
+                do { try await RekordboxXML(xmlURL: xmlURL, stateURL: state).stripDates(); print("applied") } catch { print("FAILED: \(error.localizedDescription)"); exit(1) }
+            }
+            return
+        }
         if args.contains("--apply") {
             let x = RekordboxXML(xmlURL: xmlURL, stateURL: state)
             do { try await x.remap(plan.moves); print("applied") } catch { print("FAILED: \(error.localizedDescription)"); exit(1) }

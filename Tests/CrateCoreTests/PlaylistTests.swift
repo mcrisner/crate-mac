@@ -46,6 +46,39 @@ final class PlaylistTests: XCTestCase {
         XCTAssertTrue(text.contains("n.m4a")); XCTAssertFalse(text.contains("gone.mp3"))
     }
 
+    func testNamesAndReimports() async throws {
+        let r = RekordboxXML(xmlURL: dir.appendingPathComponent("x.xml"), stateURL: dir.appendingPathComponent("s.json"), readTags: { _ in [:] })
+        let a = try await r.upsert(id: UUID(), name: "afters", link: "L1", paths: ["/1"])
+        let again = try await r.upsert(id: UUID(), name: "afters", link: "L1", paths: ["/1", "/2"])
+        let other = try await r.upsert(id: UUID(), name: "afters", link: "L2", paths: ["/9"])
+        let renamed = try await r.upsert(id: UUID(), name: "afters 2", link: "L1", paths: ["/2"])
+        XCTAssertEqual([a, again, other, renamed], ["afters", "afters", "afters (2)", "afters 2"])
+        let s = await r.saved(); XCTAssertEqual(s.map(\.paths), [["/2"], ["/9"]])
+    }
+    func testSelectionsAdd() async throws {
+        let r = RekordboxXML(xmlURL: dir.appendingPathComponent("x.xml"), stateURL: dir.appendingPathComponent("s.json"), readTags: { _ in [:] })
+        let id = UUID()
+        try await r.upsert(id: id, name: "A (selection)", link: "L#selection", adding: true, paths: ["/1"])
+        try await r.upsert(id: id, name: "A (selection)", link: "L#selection", adding: true, paths: ["/1", "/2"])
+        let id2 = UUID()
+        try await r.upsert(id: id2, name: "A (selection)", link: "L#selection", adding: true, paths: ["/2", "/3"])
+        try await r.upsert(id: id2, name: "A (selection)", link: "L#selection", adding: true, paths: ["/2", "/3"])
+        let s = await r.saved(); XCTAssertEqual(s.map(\.paths), [["/1", "/2", "/3"]])
+    }
+    func testOldSaveAdoptedOnlyWithSharedTracks() async throws {
+        let state = dir.appendingPathComponent("s.json")
+        try Data(#"[{"id":"\#(UUID().uuidString)","name":"2026-11-28 – afters","paths":["/1"],"created":0}]"#.utf8).write(to: state)
+        let r = RekordboxXML(xmlURL: dir.appendingPathComponent("x.xml"), stateURL: state, readTags: { _ in [:] })
+        try await r.stripDates()
+        let other = try await r.upsert(id: UUID(), name: "afters", link: "L2", paths: ["/9"])
+        let same = try await r.upsert(id: UUID(), name: "afters", link: "L1", paths: ["/1", "/2"])
+        XCTAssertEqual([other, same], ["afters (2)", "afters"])
+    }
+    func testWithoutDates() {
+        let l = ["2026-11-28 – a", "2026-11-29 – a", "b – c"].map { RekordboxXML.Playlist(id: UUID(), name: $0, paths: [], created: Date()) }
+        XCTAssertEqual(RekordboxXML.withoutDates(l).map(\.name), ["a", "a (2)", "b – c"])
+    }
+
     func testUnreadableStateIsNeverOverwritten() async throws {
         let state = dir.appendingPathComponent("s.json"); try Data("junk".utf8).write(to: state)
         let r = RekordboxXML(xmlURL: dir.appendingPathComponent("x.xml"), stateURL: state, readTags: { _ in [:] })

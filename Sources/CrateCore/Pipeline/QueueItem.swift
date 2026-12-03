@@ -123,18 +123,21 @@ public final class Batch: Identifiable {
     public let id = UUID()
     public let link: DetectedLink
     public let title: String
-    public let playlistName: String
+    public internal(set) var playlistName: String
+    /// Only some tracks of the album or set were picked.
+    let isSelection: Bool
     public internal(set) var itemIDs: [UUID]
     public internal(set) var summary: String?
     public internal(set) var notes: [String] = []
     public internal(set) var xmlWritten = false
     var notified = false
 
-    init(link: DetectedLink, title: String, itemIDs: [UUID]) {
+    init(link: DetectedLink, title: String, itemIDs: [UUID], isSelection: Bool = false) {
         self.link = link
         self.title = title
         self.itemIDs = itemIDs
-        self.playlistName = RekordboxXML.playlistName(title)
+        self.playlistName = title
+        self.isSelection = isSelection
     }
 }
 

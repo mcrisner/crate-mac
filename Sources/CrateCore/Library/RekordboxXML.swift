@@ -9,6 +9,8 @@ public actor RekordboxXML {
         public var name: String
         public var paths: [String]
         public var created: Date
+        /// Where the playlist came from; nil on older saves.
+        public var link: String? = nil
     }
 
     private var playlists: [Playlist] = []
@@ -75,20 +77,52 @@ public actor RekordboxXML {
         }
     }
 
-    public static func playlistName(_ title: String, date: Date = Date()) -> String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        return "\(f.string(from: date)) – \(title)"
+    /// Adds or updates a playlist and rewrites the XML. Returns its name.
+    /// The same link always updates its own playlist. A different link with
+    /// the same name gets "Name (2)". Picks from one album are added to.
+    @discardableResult
+    public func upsert(id: UUID, name: String, link: String? = nil, adding: Bool = false, paths: [String]) async throws -> String {
+        let i = playlists.firstIndex { $0.id == id }
+            ?? link.flatMap { l in playlists.firstIndex { $0.link == l } }
+            // Saved before links were remembered: same name and shared tracks.
+            ?? playlists.firstIndex { $0.link == nil && $0.name == name && !Set($0.paths).isDisjoint(with: paths) }
+        let final = Self.uniqueName(name, taken: playlists.enumerated().filter { $0.offset != i }.map(\.element.name))
+        if let i {
+            // The same batch finishing again replaces its own list.
+            let keep = adding && playlists[i].id != id ? playlists[i].paths.filter { !paths.contains($0) } : []
+            playlists[i].paths = keep + paths
+            if keep.isEmpty { playlists[i].id = id }
+            playlists[i].name = final
+            playlists[i].link = link ?? playlists[i].link
+        } else {
+            playlists.append(Playlist(id: id, name: final, paths: paths, created: Date(), link: link))
+        }
+        try saveState()
+        try await write()
+        return final
     }
 
-    /// Adds or replaces the playlist for a batch, then rewrites the XML.
-    public func upsert(id: UUID, name: String, paths: [String]) async throws {
-        // Same link queued twice on one day updates the same playlist.
-        if let i = playlists.firstIndex(where: { $0.id == id || $0.name == name }) {
-            playlists[i].paths = paths
-            playlists[i].id = id
-        } else {
-            playlists.append(Playlist(id: id, name: name, paths: paths, created: Date()))
+    static func uniqueName(_ name: String, taken: [String]) -> String {
+        if !taken.contains(name) { return name }
+        var n = 2
+        while taken.contains("\(name) (\(n))") { n += 1 }
+        return "\(name) (\(n))"
+    }
+
+    /// Renames "2026-11-28 – afters" to "afters".
+    public static func withoutDates(_ lists: [Playlist]) -> [Playlist] {
+        var taken: [String] = []
+        return lists.map { p in
+            var p = p
+            let plain = p.name.replacingOccurrences(of: #"^\d{4}-\d{2}-\d{2} – "#, with: "", options: .regularExpression)
+            p.name = uniqueName(plain.isEmpty ? p.name : plain, taken: taken)
+            taken.append(p.name)
+            return p
         }
+    }
+
+    public func stripDates() async throws {
+        playlists = Self.withoutDates(playlists)
         try saveState()
         try await write()
     }
@@ -115,7 +149,7 @@ public actor RekordboxXML {
 
     private func writeOnce() async throws {
         let fm = FileManager.default
-        let live = playlists.map { p in Playlist(id: p.id, name: p.name, paths: p.paths.filter { fm.fileExists(atPath: $0) }, created: p.created) }
+        let live = playlists.map { p in Playlist(id: p.id, name: p.name, paths: p.paths.filter { fm.fileExists(atPath: $0) }, created: p.created, link: p.link) }
         var order: [String] = []
         var seen = Set<String>()
         for p in live { for path in p.paths where seen.insert(path).inserted { order.append(path) } }

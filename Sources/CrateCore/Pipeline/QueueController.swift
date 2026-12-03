@@ -636,7 +636,8 @@ extension QueueController {
         if attention > 0 { summary += ", \(attention) need\(attention == 1 ? "s" : "") attention" }
         if !paths.isEmpty {
             do {
-                try await xml.upsert(id: batch.id, name: batch.playlistName, paths: paths)
+                batch.playlistName = try await xml.upsert(id: batch.id, name: batch.title,
+                    link: batch.link.canonical + (batch.isSelection ? "#selection" : ""), adding: batch.isSelection, paths: paths)
                 batch.xmlWritten = true
                 batch.summary = summary + " · added to rekordbox Inbox as \"\(batch.playlistName)\""
             } catch {
@@ -937,8 +938,8 @@ extension QueueController {
         if let album = collection, children.count > 1 {
             let link = LinkDetector.parse(album.url.absoluteString)
                 ?? DetectedLink(url: album.url, source: children[0].link.source, kind: .playlist, platformID: album.id)
-            let title = tracks.count >= (total ?? album.trackCount) ? album.title : "\(album.title) (selection)"
-            let batch = Batch(link: link, title: title, itemIDs: children.map(\.id))
+            let some = tracks.count < (total ?? album.trackCount)
+            let batch = Batch(link: link, title: some ? "\(album.title) (selection)" : album.title, itemIDs: children.map(\.id), isSelection: some)
             for c in children { c.batchID = batch.id }
             batches.insert(batch, at: 0)
         }

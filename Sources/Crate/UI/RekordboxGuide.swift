@@ -31,7 +31,7 @@ struct RekordboxGuide: View {
             GroupBox("After each album or playlist") {
                 VStack(alignment: .leading, spacing: 8) {
                     step(1, "In rekordbox's tree view, click the refresh button on the **rekordbox xml** node.")
-                    step(2, "Open **Inbox**, right-click the new playlist (named with today's date), and choose **Import Playlist**.")
+                    step(2, "Open **Inbox**, right-click the playlist (it keeps its original name), and choose **Import Playlist**.")
                     Text("Tracks that were already in your library are included, pointing at your existing files, so the playlist arrives complete.")
                         .font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
                 }
