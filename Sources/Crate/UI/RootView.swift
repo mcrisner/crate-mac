@@ -11,7 +11,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
 
 struct RootView: View {
     @Environment(QueueController.self) private var controller
-    @State private var selection: SidebarItem? = .queue
+    @State private var selection: SidebarItem? = .search
     @State private var showSetup = false
     @State private var search = SearchModel()
 
@@ -48,7 +48,7 @@ struct RootView: View {
             }
         } detail: {
             Group {
-                switch selection ?? .queue {
+                switch selection ?? .search {
                 case .queue: QueueScreen()
                 case .search: SearchScreen(model: search)
                 case .upgrades: UpgradesScreen()
