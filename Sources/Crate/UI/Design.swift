@@ -105,16 +105,19 @@ struct FilterBar<T: Hashable>: View {
         }
         .fixedSize()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.bottom, 10)
+        .padding(.horizontal, 16).padding(.bottom, 4)
     }
 }
 
 /// A list heading without the gray band and cut-off line of a section header.
 struct ListHeading: View {
     let title: String
+    /// First in its list: no extra gap above.
+    var first = false
+
     var body: some View {
         Text(title).font(.headline).foregroundStyle(.secondary)
-            .padding(.top, 8).padding(.bottom, 2)
+            .padding(.top, first ? 0 : 8).padding(.bottom, 2)
             .listRowSeparator(.hidden)
             .selectionDisabled()
     }

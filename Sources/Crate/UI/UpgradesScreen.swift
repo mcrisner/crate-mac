@@ -38,7 +38,7 @@ struct UpgradesScreen: View {
                 if rows.isEmpty {
                     TopMessage("Nothing here", symbol: "line.3.horizontal.decrease.circle", text: "")
                 } else {
-                    List(rows) { row($0) }.listStyle(.inset)
+                    List(rows) { row($0) }.listStyle(.inset).contentMargins(.top, 0, for: .scrollContent)
                 }
             }
         }
