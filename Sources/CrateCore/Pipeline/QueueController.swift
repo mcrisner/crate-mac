@@ -861,6 +861,8 @@ extension QueueController {
         engineLog = []
         do {
             try await Recovery.updateEngines { line in Task { @MainActor in self.engineLog.append(line) } }
+            await SearchHelper.spotify.stop()
+            await SearchHelper.soundcloud.stop()
             await refreshDependencies()
             let detail = dependencies.first { $0.id == .engines }?.detail ?? ""
             engineLog.append("Updated: \(detail)")

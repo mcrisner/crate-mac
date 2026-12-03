@@ -69,6 +69,20 @@ func main() async {
         }
         return
     }
+    if args.contains("--bench") {
+        func t(_ n: String, _ f: () async throws -> Int) async {
+            let t0 = Date()
+            do { let c = try await f(); print(String(format: "%@ %.2fs (%d)", n, Date().timeIntervalSince(t0), c)) } catch { print(n, "ERR", error.localizedDescription) }
+        }
+        await t("spotify warm") { await SpotifySearch.warm(); return 0 }
+        await t("soundcloud warm") { await SoundCloudSearch.warm(); return 0 }
+        for q in ["frank ocean", "-drake \"x\" é", "subtronics"] {
+            await t("spotify \(q)") { let r = try await SpotifySearch.search(q); return r.tracks.count + r.albums.count + r.artists.count }
+            await t("soundcloud \(q)") { let r = try await SoundCloudSearch.search(q); return r.tracks.count + r.sets.count + r.users.count }
+            await t("apple \(q)") { let r = try await AppleSearch.search(q); return r.songs.count + r.albums.count + r.artists.count }
+        }
+        return
+    }
     if let i = args.firstIndex(of: "--sp-search"), i + 1 < args.count {
         do {
             let t0 = Date(), r = try await SpotifySearch.search(args[i + 1])

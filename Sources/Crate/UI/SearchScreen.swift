@@ -6,6 +6,8 @@ enum SearchSource: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum SearchShow: Hashable { case all, songs, albums, artists }
+
 /// Search state lives here so it survives switching screens.
 @MainActor
 @Observable
@@ -22,10 +24,35 @@ final class SearchModel {
     var searched = false
     var error: String?
     var selected = Set<String>()
+    var show = SearchShow.all
+    private var cache: [String: Cached] = [:]
     var matches: [String: LibraryMatch] = [:]
     var path = NavigationPath()
     private var task: Task<Void, Never>?
     private var run = 0
+
+    private struct Cached {
+        var songs: [TrackMetadata], collections: [CollectionRef], people: [CollectionRef], artists: [AppleSearch.Artist]
+        let at = Date()
+    }
+
+    var artistCount: Int { people.count + appleArtists.count }
+    /// What's on screen: a chosen kind with no results falls back to All.
+    var shown: SearchShow {
+        switch show {
+        case .songs where songs.isEmpty, .albums where collections.isEmpty, .artists where artistCount == 0: .all
+        default: show
+        }
+    }
+
+    /// Opens the Spotify or SoundCloud session before you start typing.
+    func warm() {
+        switch source {
+        case .spotify: Task.detached { await SpotifySearch.warm() }
+        case .soundcloud: Task.detached { await SoundCloudSearch.warm() }
+        case .apple: break
+        }
+    }
 
     var isEmpty: Bool { songs.isEmpty && collections.isEmpty && people.isEmpty && appleArtists.isEmpty }
 
@@ -42,20 +69,33 @@ final class SearchModel {
         let q = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { searching = false; clear(); return }
         task = Task {
-            if !now { try? await Task.sleep(for: .milliseconds(src == .apple ? 450 : 700)) }
+            let key = src.rawValue + "|" + q.lowercased()
+            var hit = cache[key]
+            if let h = hit, Date().timeIntervalSince(h.at) > 600 { hit = nil }
+            if hit == nil, !now {
+                // Apple allows about 20 requests a minute, so it waits longest.
+                try? await Task.sleep(for: .milliseconds(src == .apple ? 450 : 350))
+                guard mine == run, q.count > 1 else { return }
+            }
             guard mine == run else { return }
             searching = true
             do {
                 var s: [TrackMetadata] = [], c: [CollectionRef] = [], p: [CollectionRef] = [], a: [AppleSearch.Artist] = []
-                switch src {
+                if let h = hit {
+                    s = h.songs; c = h.collections; p = h.people; a = h.artists
+                } else { switch src {
                 case .apple:
                     let r = try await AppleSearch.search(q); s = r.songs; c = r.albums.map(AppleSearch.ref); a = r.artists
                 case .spotify:
                     let r = try await SpotifySearch.search(q); s = r.tracks; c = r.albums; p = r.artists
                 case .soundcloud:
                     let r = try await SoundCloudSearch.search(q); s = r.tracks; c = r.sets; p = r.users
-                }
+                } }
                 guard mine == run else { return }
+                if hit == nil {
+                    if cache.count > 40 { cache = [:] }
+                    cache[key] = Cached(songs: s, collections: c, people: p, artists: a)
+                }
                 clear()
                 songs = s; collections = c; people = p; appleArtists = a
                 searched = true
@@ -85,6 +125,7 @@ struct SearchScreen: View {
         NavigationStack(path: $model.path) {
             VStack(spacing: 0) {
                 searchField.padding(16)
+                if !model.isEmpty { kinds }
                 content
             }
             .navigationTitle("Search")
@@ -114,8 +155,8 @@ struct SearchScreen: View {
                     }
                 }
             }
-            .onChange(of: model.source) { _, _ in model.clear(); model.search(controller, now: true) }
-            .onAppear { focused = true }
+            .onChange(of: model.source) { _, _ in model.clear(); model.warm(); model.search(controller, now: true) }
+            .onAppear { focused = true; model.warm() }
         }
     }
 
@@ -139,6 +180,21 @@ struct SearchScreen: View {
         .glassPanel(cornerRadius: 18)
     }
 
+    /// Jump straight to one kind of result.
+    private var kinds: some View {
+        Picker("Show", selection: Binding(get: { model.shown }, set: { model.show = $0 })) {
+            Text("All").tag(SearchShow.all)
+            if !model.songs.isEmpty { Text("\(model.source == .soundcloud ? "Tracks" : "Songs") (\(model.songs.count))").tag(SearchShow.songs) }
+            if model.artistCount > 0 { Text("Artists (\(model.artistCount))").tag(SearchShow.artists) }
+            if !model.collections.isEmpty { Text("\(model.source == .soundcloud ? "Sets" : "Albums") (\(model.collections.count))").tag(SearchShow.albums) }
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.bottom, 8)
+    }
+
+    private func showing(_ k: SearchShow) -> Bool { model.shown == .all || model.shown == k }
+
     @ViewBuilder private var content: some View {
         if let error = model.error {
             TopMessage("Search failed", symbol: "wifi.exclamationmark", text: error)
@@ -148,7 +204,7 @@ struct SearchScreen: View {
                        text: model.searched || model.searching ? "" : "Find a song, album, or artist, then download it the same way as a pasted link.")
         } else {
             List {
-                if !model.songs.isEmpty {
+                if !model.songs.isEmpty, showing(.songs) {
                     Section(model.source == .soundcloud ? "Tracks" : "Songs") {
                         ForEach(model.songs, id: \.sourceURL) { song in
                             TrackRow(track: song, selected: model.selected.contains(song.sourceURL), match: model.matches[song.sourceURL] ?? .none,
@@ -160,26 +216,28 @@ struct SearchScreen: View {
                         }
                     }
                 }
-                if !model.collections.isEmpty {
+                if !model.collections.isEmpty, showing(.albums) {
                     Section(model.source == .soundcloud ? "Sets" : "Albums") {
                         ForEach(model.collections) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
                     }
                 }
-                if !model.people.isEmpty {
+                if !model.people.isEmpty, showing(.artists) {
                     Section("Artists") {
                         ForEach(model.people) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
                     }
                 }
-                if !model.appleArtists.isEmpty {
+                if !model.appleArtists.isEmpty, showing(.artists) {
                     Section("Artists") {
                         ForEach(model.appleArtists) { artist in
                             NavigationLink(value: artist) {
-                                Label {
-                                    VStack(alignment: .leading) {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "person.crop.circle.fill").font(.system(size: 36)).foregroundStyle(.tertiary).frame(width: 42, height: 42)
+                                    VStack(alignment: .leading, spacing: 2) {
                                         Text(artist.name).font(.body.weight(.medium))
                                         if let g = artist.genre { Text(g).font(.callout).foregroundStyle(.secondary) }
                                     }
-                                } icon: { Image(systemName: "person.crop.circle").font(.title2) }
+                                }
+                                .padding(.vertical, 3)
                             }
                         }
                     }
@@ -357,8 +415,9 @@ struct CollectionRow: View {
                 .clipShape(ref.kind == .soundcloudUser || ref.kind == .spotifyArtist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 6)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(ref.title).font(.body.weight(.medium)).lineLimit(1)
-                Text([ref.subtitle, ref.year, ref.trackCount > 0 ? "\(ref.trackCount) tracks" : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                let detail = [ref.subtitle, ref.year, ref.trackCount > 0 ? "\(ref.trackCount) tracks" : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                // No empty second line: it pushes a lone name off center.
+                if !detail.isEmpty { Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
             }
         }
         .padding(.vertical, 3)

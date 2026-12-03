@@ -59,17 +59,12 @@ public enum SpotifySearch {
                              trackCount: (a["tracks"] as? Int) ?? 0, artworkURL: (a["art"] as? String).flatMap(URL.init(string:)), url: url)
     }
 
+    public static func warm() async { await SearchHelper.spotify.warm() }
+
     static func run(_ args: [String]) async throws -> [String: Any] {
-        let header = "# crate_spotify v1\n"
-        if (try? String(contentsOf: Paths.spotifyScript, encoding: .utf8))?.hasPrefix(header) != true {
-            try (header + source).write(to: Paths.spotifyScript, atomically: true, encoding: .utf8)
-        }
-        let r = try await ProcessRunner.run(Paths.python.path, ["-I", Paths.spotifyScript.path] + args)
-        guard r.succeeded, let line = r.stdout.split(separator: "\n").last,
-              let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
+        do { return try await SearchHelper.spotify.call(args) } catch is CancellationError { throw CancellationError() } catch {
             throw ResolveError.engine("Spotify search didn't work. Spotify may have changed something; Update Engines or try Apple Music.")
         }
-        return j
     }
 
     static let source = #"""
@@ -99,71 +94,92 @@ def album(a):
     return {"id": rid(a), "title": a.get("name"), "subtitle": ", ".join(names(a)) or (a.get("type") or "").capitalize(),
             "year": y, "tracks": (a.get("tracks") or {}).get("totalCount") or 0, "art": src(a.get("coverArt"))}
 
-cmd, arg = sys.argv[1], sys.argv[2]
-if cmd == "search":
-    v = spotapi.Song().query_songs(arg, limit=20)["data"]["searchV2"]
-    out = {"tracks": [], "albums": [], "artists": []}
-    for it in (v.get("tracksV2") or {}).get("items") or []:
-        t = (it.get("item") or {}).get("data") or {}
-        if t.get("__typename") != "Track":
-            continue
-        al = t.get("albumOfTrack") or {}
-        out["tracks"].append({"id": rid(t), "title": t["name"], "artists": names(t), "album": al.get("name"),
-                              "duration": (t.get("duration") or {}).get("totalMilliseconds"), "art": src(al.get("coverArt"))})
-    for it in ((v.get("albumsV2") or {}).get("items") or [])[:12]:
-        a = it.get("data") or {}
-        if a.get("__typename") == "Album" and not a.get("isAlbumPreRelease"):
-            out["albums"].append(album(a))
-    for it in ((v.get("artists") or {}).get("items") or [])[:6]:
-        a = it.get("data") or {}
-        if a.get("__typename") == "Artist":
-            out["artists"].append({"id": rid(a), "title": a["profile"]["name"],
-                                   "art": src((a.get("visuals") or {}).get("avatarImage"))})
-elif cmd == "album":
-    pub = spotapi.PublicAlbum(arg)
-    info = pub.get_album_info(limit=300)["data"]["albumUnion"]
-    total = info["tracksV2"]["totalCount"]
-    items = list(info["tracksV2"]["items"])
-    while len(items) < total:
-        more = pub.get_album_info(limit=300, offset=len(items))["data"]["albumUnion"]["tracksV2"]["items"]
-        if not more:
-            break
-        items += more
-    y, iso = date(info.get("date"))
-    out = {"tracks": []}
-    for it in items:
-        t = it.get("track") or {}
-        if not t.get("name"):
-            continue
-        out["tracks"].append({"id": rid(t), "title": t["name"], "artists": names(t), "album": info.get("name"),
-                              "album_artist": ", ".join(names(info)) or None, "track": t.get("trackNumber"),
-                              "track_total": total, "disc": t.get("discNumber"), "year": y, "date": iso,
-                              "duration": (t.get("duration") or {}).get("totalMilliseconds"), "art": src(info.get("coverArt"))})
-elif cmd == "artist":
-    a = spotapi.Artist()
-    h = a.base.part_hash("queryArtistDiscographyAll")
-    got, seen, offset, total = [], set(), 0, 0
-    for _ in range(20):
-        r = a.base.client.post("https://api-partner.spotify.com/pathfinder/v1/query", params={
-            "operationName": "queryArtistDiscographyAll",
-            "variables": json.dumps({"uri": "spotify:artist:" + arg, "offset": offset, "limit": 50, "order": "DATE_DESC"}),
-            "extensions": json.dumps({"persistedQuery": {"version": 1, "sha256Hash": h}})}, authenticate=True)
-        if r.fail:
-            if got:
+_song = None
+
+def song():
+    global _song
+    if _song is None:
+        _song = spotapi.Song()
+        _song.base.part_hash("searchDesktop")
+    return _song
+
+def handle(cmd, arg=""):
+    out = {}
+    if cmd == "warm":
+        song()
+        return out
+    if cmd == "search":
+        v = song().query_songs(arg, limit=20)["data"]["searchV2"]
+        out = {"tracks": [], "albums": [], "artists": []}
+        for it in (v.get("tracksV2") or {}).get("items") or []:
+            t = (it.get("item") or {}).get("data") or {}
+            if t.get("__typename") != "Track":
+                continue
+            al = t.get("albumOfTrack") or {}
+            out["tracks"].append({"id": rid(t), "title": t["name"], "artists": names(t), "album": al.get("name"),
+                                  "duration": (t.get("duration") or {}).get("totalMilliseconds"), "art": src(al.get("coverArt"))})
+        for it in ((v.get("albumsV2") or {}).get("items") or [])[:12]:
+            a = it.get("data") or {}
+            if a.get("__typename") == "Album" and not a.get("isAlbumPreRelease"):
+                out["albums"].append(album(a))
+        for it in ((v.get("artists") or {}).get("items") or [])[:6]:
+            a = it.get("data") or {}
+            if a.get("__typename") == "Artist":
+                out["artists"].append({"id": rid(a), "title": a["profile"]["name"],
+                                       "art": src((a.get("visuals") or {}).get("avatarImage"))})
+    elif cmd == "album":
+        pub = spotapi.PublicAlbum(arg)
+        info = pub.get_album_info(limit=300)["data"]["albumUnion"]
+        total = info["tracksV2"]["totalCount"]
+        items = list(info["tracksV2"]["items"])
+        while len(items) < total:
+            more = pub.get_album_info(limit=300, offset=len(items))["data"]["albumUnion"]["tracksV2"]["items"]
+            if not more:
                 break
-            raise SystemExit("discography failed")
-        d = r.response["data"]["artistUnion"]["discography"]["all"]
-        total = d.get("totalCount") or 0
-        items = d.get("items") or []
-        for g in items:
-            for rel in ((g.get("releases") or {}).get("items") or [])[:1]:
-                if rid(rel) not in seen:
-                    seen.add(rid(rel))
-                    got.append(album(rel))
-        offset += len(items)
-        if not items or offset >= total:
-            break
-    out = {"albums": got, "total": total}
-print(json.dumps(out))
+            items += more
+        y, iso = date(info.get("date"))
+        out = {"tracks": []}
+        for it in items:
+            t = it.get("track") or {}
+            if not t.get("name"):
+                continue
+            out["tracks"].append({"id": rid(t), "title": t["name"], "artists": names(t), "album": info.get("name"),
+                                  "album_artist": ", ".join(names(info)) or None, "track": t.get("trackNumber"),
+                                  "track_total": total, "disc": t.get("discNumber"), "year": y, "date": iso,
+                                  "duration": (t.get("duration") or {}).get("totalMilliseconds"), "art": src(info.get("coverArt"))})
+    elif cmd == "artist":
+        h = song().base.part_hash("queryArtistDiscographyAll")
+        got, seen, offset, total = [], set(), 0, 0
+        for _ in range(20):
+            r = song().base.client.post("https://api-partner.spotify.com/pathfinder/v1/query", params={
+                "operationName": "queryArtistDiscographyAll",
+                "variables": json.dumps({"uri": "spotify:artist:" + arg, "offset": offset, "limit": 50, "order": "DATE_DESC"}),
+                "extensions": json.dumps({"persistedQuery": {"version": 1, "sha256Hash": h}})}, authenticate=True)
+            if r.fail:
+                if got:
+                    break
+                raise RuntimeError("discography failed")
+            d = r.response["data"]["artistUnion"]["discography"]["all"]
+            total = d.get("totalCount") or 0
+            items = d.get("items") or []
+            for g in items:
+                for rel in ((g.get("releases") or {}).get("items") or [])[:1]:
+                    if rid(rel) not in seen:
+                        seen.add(rid(rel))
+                        got.append(album(rel))
+            offset += len(items)
+            if not items or offset >= total:
+                break
+        out = {"albums": got, "total": total}
+    return out
+
+if __name__ == "__main__":
+    for line in sys.stdin:
+        q = json.loads(line)
+        try:
+            r = {"id": q["id"], "out": handle(*q["args"])}
+        except Exception as e:
+            r = {"id": q["id"], "error": repr(e)[:200]}
+        print("CRATE " + json.dumps(r, default=str), flush=True)
 """#
 }
