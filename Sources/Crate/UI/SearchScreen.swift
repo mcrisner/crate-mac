@@ -12,9 +12,35 @@ enum SearchShow: Hashable { case all, songs, albums, artists }
 @MainActor
 @Observable
 final class SearchModel {
-    var source = SearchSource(rawValue: UserDefaults.standard.string(forKey: "searchSource") ?? "") ?? .apple {
-        didSet { UserDefaults.standard.set(source.rawValue, forKey: "searchSource") }
+    /// What results come from. Follows `picked` a moment later.
+    private(set) var source: SearchSource
+    /// The highlighted source, remembered across screens and launches.
+    private(set) var picked: SearchSource
+    private var switching: Task<Void, Never>?
+
+    init() {
+        let s = SearchSource(rawValue: UserDefaults.standard.string(forKey: "searchSource") ?? "") ?? .apple
+        source = s
+        picked = s
     }
+
+    /// Saved at once. The highlight moves first and the search follows, so
+    /// rebuilding the list can't hold it up; leaving Search doesn't cancel it.
+    func pick(_ s: SearchSource, _ controller: QueueController) {
+        guard s != picked else { return }
+        picked = s
+        UserDefaults.standard.set(s.rawValue, forKey: "searchSource")
+        switching?.cancel()
+        switching = Task {
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled, source != picked else { return }
+            source = picked
+            selected = []
+            warm()
+            search(controller, now: true)
+        }
+    }
+
     var term = ""
     /// Which source the results on screen came from. They stay, dimmed, until
     /// the new source answers, so switching doesn't blank the page.
@@ -166,34 +192,17 @@ struct SearchScreen: View {
     }
 }
 
-/// The source switch. The highlight moves on its own first; the search
-/// follows a moment later, so rebuilding the list can't hold it up.
 private struct SourcePicker: View {
     @Environment(QueueController.self) private var controller
     let model: SearchModel
-    @State private var picked: SearchSource
-
-    init(model: SearchModel) {
-        self.model = model
-        _picked = State(initialValue: model.source)
-    }
 
     var body: some View {
-        Picker("Search in", selection: $picked) {
+        Picker("Search in", selection: Binding(get: { model.picked }, set: { model.pick($0, controller) })) {
             ForEach(SearchSource.allCases) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        .task(id: picked) {
-            guard picked != model.source else { return }
-            try? await Task.sleep(for: .milliseconds(160))
-            guard !Task.isCancelled else { return }
-            model.source = picked
-            model.selected = []
-            model.warm()
-            model.search(controller, now: true)
-        }
     }
 }
 
