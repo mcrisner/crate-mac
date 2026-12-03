@@ -164,7 +164,7 @@ public final class UpgradeScanner {
             // Nothing to do: no progress flash, just say so.
             memory.finish()
             lastScan = Date()
-            setNotice(files.isEmpty ? "No files need checking" : "You're up to date. All \(files.count) files are already scanned.")
+            setNotice(files.isEmpty ? "No files need checking" : "All \(files.count) files already scanned")
             save()
             return
         }
