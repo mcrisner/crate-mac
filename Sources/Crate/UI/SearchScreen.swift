@@ -256,7 +256,8 @@ private struct SearchResults: View {
         } else if model.isEmpty {
             TopMessage(model.searching ? "Searching…" : (model.searched ? "No results" : "Search \(model.source.rawValue)"),
                        symbol: model.source == .soundcloud ? "cloud" : "music.note",
-                       text: model.searched || model.searching ? "" : "Find a song, album, or artist, then download it the same way as a pasted link.")
+                       text: model.searched || model.searching ? "" : "Find a song, album, or artist, then download it the same way as a pasted link.",
+                       spotify: model.source == .spotify)
         } else {
             List {
                 if !model.songs.isEmpty, showing(.songs) {
@@ -332,11 +333,20 @@ struct SpotifyArtistDetail: View {
 /// An empty or error state near the top of a page, not floating mid-window.
 struct TopMessage: View {
     let title: String, symbol: String, text: String
-    init(_ title: String, symbol: String, text: String) { self.title = title; self.symbol = symbol; self.text = text }
+    /// Draws Spotify's mark instead of the symbol.
+    let spotify: Bool
+
+    init(_ title: String, symbol: String, text: String, spotify: Bool = false) {
+        self.title = title; self.symbol = symbol; self.text = text; self.spotify = spotify
+    }
 
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(.tertiary)
+            if spotify {
+                SpotifyMark().foregroundStyle(.tertiary)
+            } else {
+                Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(.tertiary)
+            }
             Text(title).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
             if !text.isEmpty { Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360) }
         }
