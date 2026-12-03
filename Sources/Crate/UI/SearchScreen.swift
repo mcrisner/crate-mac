@@ -256,7 +256,7 @@ private struct SearchResults: View {
         } else if model.isEmpty {
             TopMessage(model.searching ? "Searching…" : (model.searched ? "No results" : "Search \(model.source.rawValue)"),
                        symbol: model.source == .soundcloud ? "cloud" : "music.note",
-                       text: model.searched || model.searching ? "" : "Find a song, album, or artist, then download it the same way as a pasted link.",
+                       text: model.searched || model.searching ? "" : "Find a song, album, or artist.",
                        spotify: model.source == .spotify)
         } else {
             List {
