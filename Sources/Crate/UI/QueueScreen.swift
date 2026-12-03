@@ -452,14 +452,7 @@ struct ItemInspector: View {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([path]) }
                 }
             }
-            Text("Log").font(.subheadline.weight(.semibold))
-            ScrollView {
-                Text(item.log.joined(separator: "\n"))
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .defaultScrollAnchor(.bottom)
+            Spacer(minLength: 0)
         }
         .padding()
     }
