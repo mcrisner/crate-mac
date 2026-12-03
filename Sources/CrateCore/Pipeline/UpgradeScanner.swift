@@ -86,8 +86,11 @@ public final class UpgradeScanner {
         var lastScan: Date?
     }
 
-    /// Seconds between files, to stay well under SoundCloud's rate limits.
-    static let pause: Double = 2.0
+    /// Seconds between files; slower for a while after SoundCloud pushes back.
+    private var pause: Double { AppSettings.scanPause * (backoff.hits == 0 ? 1 : Double(1 + backoff.hits * 2)) }
+    private var backoff = Backoff()
+    /// Shown while waiting out a rate limit.
+    public private(set) var waitingUntil: Date?
     /// Files at or above this many kbps aren't worth checking.
     static let skipAbove = 256
 
@@ -141,6 +144,29 @@ public final class UpgradeScanner {
         }
     }
 
+    /// Runs `work`; on a rate limit or bot check, waits and tries the same
+    /// file again, so it's never marked failed or scanned.
+    func waitingOutLimits<T>(_ work: () async throws -> T) async throws -> T {
+        while true {
+            do {
+                let r = try await work()
+                backoff.ok(limit: 1)
+                return r
+            } catch {
+                guard !(error is CancellationError), let limit = RateLimit.from(error) else { throw error }
+                var secs: Int?
+                if case .rateLimited(let s, _) = limit { secs = s }
+                let wait = backoff.hit(retryAfter: secs, limit: 1) * waitScale
+                waitingUntil = Date().addingTimeInterval(wait)
+                defer { waitingUntil = nil }
+                try await Task.sleep(for: .seconds(wait))
+            }
+        }
+    }
+
+    /// Tests only: shortens waits.
+    var waitScale = 1.0
+
     static func mtime(_ path: String) -> Double? {
         ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970
     }
@@ -190,7 +216,9 @@ public final class UpgradeScanner {
             // Lossless always counts; lossy must be at least ~25% better.
             let margin = max(24, score / 4)
             do {
-                let pick = try await QualityScout.search(for: meta, baseline: score, margin: margin, trustArtists: false, handle: nil, log: { _ in })
+                let pick = try await waitingOutLimits {
+                    try await QualityScout.search(for: meta, baseline: score, margin: margin, trustArtists: false, handle: nil, log: { _ in })
+                }
                 memory.mark(f.path, mtime: mtime)
                 if let pick, !candidates.contains(where: { $0.path == f.path && $0.status == .replacing }) {
                     let c = UpgradeCandidate(path: f.path, title: title, artist: artists.joined(separator: ", "),
@@ -206,7 +234,7 @@ public final class UpgradeScanner {
             }
             scanned += 1
             save()
-            try? await Task.sleep(for: .seconds(Self.pause))
+            try? await Task.sleep(for: .seconds(pause))
         }
         if !Task.isCancelled { memory.finish() }
         scanning = false
@@ -235,7 +263,7 @@ public final class UpgradeScanner {
                 if Task.isCancelled { break }
                 await self.replace(c)
                 self.replaceAllProgress.done += 1
-                try? await Task.sleep(for: .seconds(Self.pause))
+                try? await Task.sleep(for: .seconds(self.pause))
             }
             let paths = Set(todo.map(\.path))
             let mine = self.candidates.filter { paths.contains($0.path) }
@@ -266,7 +294,10 @@ public final class UpgradeScanner {
         if let link { c.pick = QualityScout.Pick(url: link, format: "download/bestaudio[ext=m4a]", label: "pasted link", score: 0) }
         update(c.path) { $0.status = .replacing; $0.message = anyway ? "Downloading…" : "Downloading and checking…" }
         do {
-            let dst = try await FileReplacer().replace(old: URL(fileURLWithPath: c.path), title: c.title, artist: c.artist, pick: c.pick, matchAudio: !anyway)
+            let pick = c.pick
+            let dst = try await waitingOutLimits {
+                try await FileReplacer().replace(old: URL(fileURLWithPath: c.path), title: c.title, artist: c.artist, pick: pick, matchAudio: !anyway)
+            }
             update(c.path) { $0.status = .replaced; $0.pick = c.pick; $0.message = "Replaced. New file: \(dst.lastPathComponent)" }
             memory.replaced(c.path, with: dst.path, mtime: Self.mtime(dst.path) ?? 0)
             save()

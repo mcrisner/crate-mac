@@ -18,7 +18,7 @@ public struct AppSettings: Sendable {
         set { d.set(newValue?.path, forKey: "cookiesFile") }
     }
     public static var concurrency: Int {
-        get { let v = d.integer(forKey: "concurrency"); return v == 0 ? 2 : v }
+        get { let v = d.integer(forKey: "concurrency"); return v == 0 ? 3 : v }
         set { d.set(max(1, min(newValue, 8)), forKey: "concurrency") }
     }
     public static var opusFallback: OpusFallback {
@@ -30,6 +30,11 @@ public struct AppSettings: Sendable {
     public static var preferBestQuality: Bool {
         get { d.object(forKey: "preferBestQuality") as? Bool ?? true }
         set { d.set(newValue, forKey: "preferBestQuality") }
+    }
+    /// Seconds between files in an Upgrades scan.
+    public static var scanPause: Double {
+        get { let v = d.double(forKey: "scanPause"); return v == 0 ? 1 : v }
+        set { d.set(min(max(newValue, 0.5), 10), forKey: "scanPause") }
     }
     /// Seconds within which two same-name tracks count as the same recording.
     public static var durationTolerance: Double {

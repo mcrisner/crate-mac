@@ -100,6 +100,10 @@ struct UpgradesScreen: View {
         .glassPanel(cornerRadius: 18)
     }
 
+    private var slowed: String? {
+        scanner.waitingUntil.map { "SoundCloud asked Crate to slow down. Continues at \($0.formatted(date: .omitted, time: .shortened))." }
+    }
+
     private var status: some View {
         VStack(alignment: .leading, spacing: 4) {
             if scanner.replacingAll {
@@ -108,7 +112,7 @@ struct UpgradesScreen: View {
                 ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
             } else if scanner.scanning {
                 Text("Scanned \(scanner.scanned) of \(scanner.total) · \(totals)").font(.headline).monospacedDigit()
-                Text(scanner.current ?? " ").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Text(slowed ?? scanner.current ?? " ").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 ProgressView(value: Double(scanner.scanned), total: Double(max(scanner.total, 1)))
             } else {
                 Text(scanner.notice ?? totals).font(.headline).monospacedDigit()

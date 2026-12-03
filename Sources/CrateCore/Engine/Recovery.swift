@@ -7,7 +7,7 @@ public enum FailureKind: String, Sendable {
 
     public static func classify(_ text: String) -> FailureKind {
         let t = text.lowercased()
-        if t.contains("429") || t.contains("rate limit") || t.contains("too many requests") { return .rateLimited }
+        if RateLimit.matches(text) { return .rateLimited }
         if t.contains("lookuperror") || t.contains("no results found") || t.contains("no songs found") || t.contains("finished without producing audio") { return .noMatch }
         let net = ["timed out", "timeout", "connectionerror", "connection reset", "temporary failure in name resolution",
                    "max retries exceeded", "502", "503", "504", "network is unreachable", "remote end closed", "ssl"]
@@ -96,6 +96,7 @@ public enum Recovery {
             if let p = Downloaders.percent(in: line) { progress(p) }
         }
         if let f = Downloaders.audioFiles(in: dir).first { return DownloadResult(file: f, matchedURL: url) }
+        if let rl = RateLimit.error(in: r.combined) { throw rl }
         throw DownloadError.engine("yt-dlp could not download \(url)\n" + r.combined.split(separator: "\n").suffix(5).joined(separator: "\n"))
     }
 

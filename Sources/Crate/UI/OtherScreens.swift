@@ -208,6 +208,7 @@ struct SettingsView: View {
     @State private var library = AppSettings.libraryFolder.path
     @State private var cookies = AppSettings.cookiesFile?.path ?? ""
     @State private var concurrency = AppSettings.concurrency
+    @State private var scanPause = AppSettings.scanPause
     @State private var opus = AppSettings.opusFallback
     @State private var tolerance = AppSettings.durationTolerance
     @State private var bestQuality = AppSettings.preferBestQuality
@@ -253,6 +254,8 @@ struct SettingsView: View {
                 .onChange(of: opus) { _, v in AppSettings.opusFallback = v }
                 Stepper("Simultaneous downloads: \(concurrency)", value: $concurrency, in: 1...6)
                     .onChange(of: concurrency) { _, v in AppSettings.concurrency = v }
+                Stepper("Pause between Upgrades scans: \(scanPause.formatted()) s", value: $scanPause, in: 0.5...10, step: 0.5)
+                    .onChange(of: scanPause) { _, v in AppSettings.scanPause = v }
             }
             Section {
                 TextField("Client ID", text: $clientID)

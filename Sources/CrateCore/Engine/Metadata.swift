@@ -56,7 +56,7 @@ public enum ResolveError: LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .rateLimited(let s, _): "Spotify rate limit\(s.map { " (retry after \($0) s)" } ?? "")"
+        case .rateLimited(let s, _): "Rate limit\(s.map { " (retry after \($0) s)" } ?? "")"
         case .notFound(let s): s
         case .engine(let s): s
         }
@@ -67,13 +67,7 @@ enum Spotify429 {
     /// spotDL/spotipy print "Retry-After: 86400" or "retry after 86400 seconds"
     /// when Spotify throttles. Returns nil if the output is not a 429.
     static func parse(_ text: String) -> ResolveError? {
-        let lower = text.lowercased()
-        guard lower.contains("429") || lower.contains("rate limit") || lower.contains("too many requests") else { return nil }
-        var secs: Int?
-        if let re = try? NSRegularExpression(pattern: #"retry[- ]after[^0-9]{0,4}(\d+)"#, options: .caseInsensitive),
-           let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-           let r = Range(m.range(at: 1), in: text) { secs = Int(text[r]) }
-        return .rateLimited(retryAfter: secs, output: text)
+        RateLimit.error(in: text)
     }
 }
 
@@ -164,6 +158,7 @@ public enum SoundCloudResolver {
     public static func resolve(_ link: DetectedLink, handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async throws -> [TrackMetadata] {
         let args = ["-J", "--no-warnings", "--no-progress", "--flat-playlist", link.url.absoluteString]
         let r = try await ProcessRunner.run(Paths.ytdlp.path, args, handle: handle) { line, isErr in if isErr { log(line) } }
+        if !r.succeeded, let rl = RateLimit.error(in: r.stderr) { throw rl }
         guard r.succeeded, let data = r.stdout.data(using: .utf8),
               let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ResolveError.engine("Could not read SoundCloud metadata.\n" + r.stderr.split(separator: "\n").suffix(4).joined(separator: "\n"))

@@ -23,6 +23,10 @@ public final class QueueController {
     public internal(set) var updatingEngines = false
     public internal(set) var engineLog: [String] = []
     var fingerprintTask: Task<Void, Never>?
+    private var backoff = Backoff()
+    /// Tests point this at a temp file.
+    var attentionURL = QueueController.defaultAttentionURL
+    private var resumeTask: Task<Void, Never>?
     public var installLog: [String] = []
     public private(set) var installing: DependencyID?
     public var lastNotice: String?
@@ -154,13 +158,14 @@ public final class QueueController {
             queuePausedUntil = nil
             queueNotice = nil
         }
-        let limit = AppSettings.concurrency
+        let limit = backoff.allowed(AppSettings.concurrency)
         for item in items.reversed() where runningCount < limit {
             guard item.stage == .queued, item.task == nil, !item.paused else { continue }
             item.task = Task { [weak self] in
                 await self?.process(item)
                 item.task = nil
                 item.handle = nil
+                if item.stage == .ready { self?.noteSuccess() }
                 await self?.checkBatch(of: item)
                 self?.pump()
             }
@@ -416,8 +421,7 @@ public final class QueueController {
                 item.append("Downloading the chosen source: \(override)")
                 result = try await Recovery.downloadURL(override, into: dir, handle: handle, progress: progress, log: log)
             } else if AppSettings.preferBestQuality, meta.source == .spotify || meta.source == .appleMusic,
-                      let pick = await QualityScout.findBetter(for: meta, handle: handle, log: log),
-                      let r = try? await QualityScout.download(pick, into: dir, handle: handle, progress: progress, log: log) {
+                      let r = try await betterSource(for: meta, dir: dir, handle: handle, progress: progress, log: log) {
                 result = r
             } else {
                 try? FileManager.default.removeItem(at: dir)
@@ -493,17 +497,36 @@ public final class QueueController {
             item.progress = nil
             if let m = item.metadata { Downloaders.forget(m) }
             cleanupStaging(item)
-        } catch let e as ResolveError {
-            if case .rateLimited(let secs, _) = e {
-                rateLimited(item, seconds: secs)
-            } else {
-                fail(item, e.localizedDescription, step: max(item.failureStep ?? 1, 1))
-            }
-            cleanupStaging(item)
         } catch {
-            if let m = item.metadata { Downloaders.forget(m) }
-            cleanupStaging(item)
-            await recover(item, from: error)
+            if item.stage == .cancelled || handle.isCancelled || Task.isCancelled {
+                item.stage = .cancelled
+                item.progress = nil
+                cleanupStaging(item)
+            } else if let limit = RateLimit.from(error) {
+                cleanupStaging(item)
+                waitAndRetry(item, limit)
+            } else if let e = error as? ResolveError {
+                fail(item, e.localizedDescription, step: max(item.failureStep ?? 1, 1))
+                cleanupStaging(item)
+            } else {
+                if let m = item.metadata { Downloaders.forget(m) }
+                cleanupStaging(item)
+                await recover(item, from: error)
+            }
+        }
+    }
+
+    /// The artist's SoundCloud, if it's better. A rate limit there waits
+    /// instead of settling for lower quality; any other problem falls back.
+    private func betterSource(for meta: TrackMetadata, dir: URL, handle: ProcessHandle,
+                              progress: @escaping @Sendable (Double) -> Void, log: @escaping @Sendable (String) -> Void) async throws -> DownloadResult? {
+        do {
+            guard let pick = try await QualityScout.search(for: meta, handle: handle, log: log) else { return nil }
+            return try await QualityScout.download(pick, into: dir, handle: handle, progress: progress, log: log)
+        } catch {
+            if error is CancellationError { throw error }
+            if let limit = RateLimit.from(error) { throw limit }
+            return nil
         }
     }
 
@@ -750,14 +773,9 @@ extension QueueController {
                 }
             } catch is CancellationError {
                 throw CancellationError()
-            } catch let e as ResolveError {
-                guard case .rateLimited(let secs, _) = e, (secs ?? 30) <= 600, networkTries < 3 else { throw e }
-                networkTries += 1
-                let wait = Double(secs ?? 30) + 1
-                item.failureStep = max(item.failureStep ?? 0, 1)
-                item.append("Step 1: Spotify rate limit; waiting \(Int(wait)) s")
-                try await Task.sleep(for: .seconds(wait))
             } catch {
+                if let limit = RateLimit.from(error) { throw limit }
+                if let e = error as? ResolveError { throw e }
                 let kind = FailureKind.classify(error.localizedDescription + "\n" + item.log.suffix(30).joined(separator: "\n"))
                 Downloaders.forget(meta)
                 try? FileManager.default.removeItem(at: dir)
@@ -795,7 +813,7 @@ extension QueueController {
         case .network:
             fail(item, "Network error after 3 retries. Check your connection, then Retry.", step: 1)
         case .rateLimited:
-            rateLimited(item, seconds: nil)
+            waitAndRetry(item, .rateLimited(retryAfter: RateLimit.retryAfter(text), output: text))
         case .noMatch, .other:
             guard item.metadata != nil else { fail(item, error.localizedDescription, step: 1); return }
             await findSources(item)
@@ -846,19 +864,42 @@ extension QueueController {
         retry(item)
     }
 
-    func rateLimited(_ item: QueueItem, seconds: Int?) {
-        let secs = seconds ?? 3600
-        queuePausedUntil = Date().addingTimeInterval(TimeInterval(secs))
-        let f = DateFormatter(); f.timeStyle = .short; f.dateStyle = secs > 43200 ? .short : .none
-        queueNotice = "Spotify asked Crate to wait \(secs >= 3600 ? "\(secs / 3600) h" : "\(secs / 60) min"). The queue is paused until \(f.string(from: queuePausedUntil!))."
-        fail(item, "Spotify rate limit. The queue is paused; Retry after \(f.string(from: queuePausedUntil!)).", step: 1)
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Double(secs) + 1))
-            self?.pump()
+    /// Rate limit or bot check: the track goes back to waiting, the queue
+    /// pauses, and fewer run at once when it continues. Never a failure.
+    func waitAndRetry(_ item: QueueItem, _ limit: ResolveError) {
+        var secs: Int?
+        if case .rateLimited(let s, _) = limit { secs = s }
+        if let m = item.metadata { Downloaders.forget(m) }
+        item.stage = .queued
+        item.progress = nil
+        item.decision = nil
+        item.message = "Rate limited. Crate will retry it."
+        // Several tracks hit the same limit together; count that once.
+        let alreadyPaused = (queuePausedUntil ?? .distantPast) > Date()
+        if !alreadyPaused || secs != nil {
+            let wait = alreadyPaused ? Double(secs ?? 0) : backoff.hit(retryAfter: secs, limit: AppSettings.concurrency)
+            let until = Date().addingTimeInterval(wait)
+            if until > (queuePausedUntil ?? .distantPast) { pauseQueue(until: until) }
+        }
+        item.append("Rate limited\(secs.map { " (asked to wait \($0) s)" } ?? ""); waiting, then \(backoff.allowed(AppSettings.concurrency)) at a time")
+        saveAttention()
+    }
+
+    private func pauseQueue(until: Date) {
+        queuePausedUntil = until
+        let time = until.formatted(date: Calendar.current.isDateInToday(until) ? .omitted : .abbreviated, time: .shortened)
+        queueNotice = "A music service asked Crate to slow down. Downloads continue at \(time)."
+        resumeTask?.cancel()
+        resumeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(1, until.timeIntervalSinceNow + 0.5)))
+            if !Task.isCancelled { self?.pump() }
         }
     }
 
+    private func noteSuccess() { backoff.ok(limit: AppSettings.concurrency) }
+
     public func resumeQueueNow() {
+        resumeTask?.cancel()
         queuePausedUntil = nil
         queueNotice = nil
         pump()
@@ -894,7 +935,7 @@ extension QueueController {
         var candidates: [Candidate]?
     }
 
-    static var attentionURL: URL { Paths.appSupport.appendingPathComponent("needs-attention.json") }
+    static let defaultAttentionURL = Paths.appSupport.appendingPathComponent("needs-attention.json")
 
     func saveAttention() {
         let saved = attentionItems.map { i -> SavedAttention in
@@ -902,11 +943,11 @@ extension QueueController {
             if case .pickCandidate(let list)? = i.decision { c = list }
             return SavedAttention(link: i.link, metadata: i.metadata, message: i.message, failureStep: i.failureStep, log: Array(i.log.suffix(200)), candidates: c)
         }
-        if let d = try? JSONEncoder().encode(saved) { try? d.write(to: Self.attentionURL, options: .atomic) }
+        if let d = try? JSONEncoder().encode(saved) { try? d.write(to: attentionURL, options: .atomic) }
     }
 
     func loadAttention() {
-        guard let d = try? Data(contentsOf: Self.attentionURL),
+        guard let d = try? Data(contentsOf: attentionURL),
               let saved = try? JSONDecoder().decode([SavedAttention].self, from: d) else { return }
         for s in saved where !items.contains(where: { $0.link == s.link && $0.metadata?.sourceURL == s.metadata?.sourceURL }) {
             let item = QueueItem(link: s.link)

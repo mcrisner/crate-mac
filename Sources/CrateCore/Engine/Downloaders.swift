@@ -77,10 +77,10 @@ public enum Downloaders {
         let files = audioFiles(in: dir)
         if let f = files.first { return DownloadResult(file: f, matchedURL: matched.value) }
         let out = r.combined.lowercased()
+        if let rl = RateLimit.error(in: r.combined) { throw rl }
         if out.contains("skipping") && (out.contains("archive") || out.contains("already downloaded")) {
             throw DownloadError.skippedByArchive("spotDL")
         }
-        if let rl = Spotify429.parse(r.combined) { throw rl }
         throw DownloadError.noAudio("spotDL finished without producing audio.\n" + r.combined.split(separator: "\n").suffix(6).joined(separator: "\n"))
     }
 
@@ -103,6 +103,7 @@ public enum Downloaders {
         }
         if let f = audioFiles(in: dir).first { return DownloadResult(file: f, matchedURL: meta.sourceURL) }
         let out = r.combined.lowercased()
+        if let rl = RateLimit.error(in: r.combined) { throw rl }
         if out.contains("already downloaded") || (out.contains("archive") && out.contains("skip")) {
             throw DownloadError.skippedByArchive("scdl")
         }

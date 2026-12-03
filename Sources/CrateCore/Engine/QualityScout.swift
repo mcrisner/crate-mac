@@ -100,6 +100,7 @@ public enum QualityScout {
             if let p = Downloaders.percent(in: line) { progress(p) }
         }
         if let f = Downloaders.audioFiles(in: dir).first { return DownloadResult(file: f, matchedURL: pick.url) }
+        if let rl = RateLimit.error(in: r.combined) { throw rl }
         throw DownloadError.engine("yt-dlp could not download \(pick.url)\n" + r.combined.split(separator: "\n").suffix(4).joined(separator: "\n"))
     }
 }
