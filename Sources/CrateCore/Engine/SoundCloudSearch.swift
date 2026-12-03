@@ -3,7 +3,7 @@ import Foundation
 /// An album, playlist, or SoundCloud set shown in Search, with a way to load
 /// its tracks.
 public struct CollectionRef: Identifiable, Hashable, Sendable {
-    public enum Kind: String, Sendable { case appleAlbum, soundcloudSet, soundcloudUser }
+    public enum Kind: String, Sendable { case appleAlbum, soundcloudSet, soundcloudUser, spotifyAlbum, spotifyArtist }
     public let id: String
     public let kind: Kind
     public let title: String

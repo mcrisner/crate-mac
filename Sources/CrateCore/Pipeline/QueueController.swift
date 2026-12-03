@@ -327,7 +327,11 @@ public final class QueueController {
             // 1. Resolve metadata. No audio is touched yet.
             item.stage = .resolving
             let resolved: [TrackMetadata]
-            if let pre = item.metadata {
+            if let pre = item.metadata, pre.source == .spotify, pre.spotdlJSON == nil, item.link.source == .spotify, item.link.kind == .track {
+                // Picked in Search: read Spotify's full details, as for a pasted link.
+                item.append("Reading full details for \(pre.sourceURL)")
+                resolved = try await SpotifyResolver.resolve(item.link, handle: handle, log: log).map { var m = $0; m.listName = pre.listName ?? m.listName; return m }
+            } else if let pre = item.metadata {
                 resolved = [pre]
             } else {
             item.append("Resolving \(item.link.url.absoluteString)")
@@ -912,7 +916,7 @@ extension QueueController {
     /// Queues tracks picked in Search. They are already resolved, so they
     /// skip straight to the library check. Two or more tracks from one album
     /// become a batch, which also writes a rekordbox Inbox playlist.
-    public func enqueue(_ tracks: [TrackMetadata], collection: CollectionRef? = nil) {
+    public func enqueue(_ tracks: [TrackMetadata], collection: CollectionRef? = nil, total: Int? = nil) {
         guard !tracks.isEmpty else { return }
         var children: [QueueItem] = []
         for (i, meta) in tracks.enumerated() {
@@ -928,7 +932,7 @@ extension QueueController {
         if let album = collection, children.count > 1 {
             let link = LinkDetector.parse(album.url.absoluteString)
                 ?? DetectedLink(url: album.url, source: children[0].link.source, kind: .playlist, platformID: album.id)
-            let title = children.count >= album.trackCount ? album.title : "\(album.title) (selection)"
+            let title = tracks.count >= (total ?? album.trackCount) ? album.title : "\(album.title) (selection)"
             let batch = Batch(link: link, title: title, itemIDs: children.map(\.id))
             for c in children { c.batchID = batch.id }
             batches.insert(batch, at: 0)
@@ -938,9 +942,20 @@ extension QueueController {
         pump()
     }
 
+    /// "In library" only for a definite duplicate; a name match alone is just possible.
+    public func libraryMatch(_ meta: TrackMetadata) async -> LibraryMatch {
+        switch await libraryStatus(meta) {
+        case .unique: .none
+        case .duplicate: .inLibrary
+        case .ambiguous: .possible
+        }
+    }
+
     /// Whether a search result is already in the library, without downloading.
     public func libraryStatus(_ meta: TrackMetadata) async -> DuplicateVerdict {
         guard ready else { return .unique }
         return await index.check(meta, tolerance: AppSettings.durationTolerance)
     }
 }
+
+public enum LibraryMatch: Sendable { case none, possible, inLibrary }

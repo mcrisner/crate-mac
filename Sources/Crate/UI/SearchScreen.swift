@@ -2,42 +2,100 @@ import SwiftUI
 import CrateCore
 
 enum SearchSource: String, CaseIterable, Identifiable {
-    case apple = "Apple Music", soundcloud = "SoundCloud"
+    case apple = "Apple Music", spotify = "Spotify", soundcloud = "SoundCloud"
     var id: String { rawValue }
 }
 
-/// Search Apple's catalog or SoundCloud and download through the normal pipeline.
+/// Search state lives here so it survives switching screens.
+@MainActor
+@Observable
+final class SearchModel {
+    var source = SearchSource(rawValue: UserDefaults.standard.string(forKey: "searchSource") ?? "") ?? .apple {
+        didSet { UserDefaults.standard.set(source.rawValue, forKey: "searchSource") }
+    }
+    var term = ""
+    var songs: [TrackMetadata] = []
+    var collections: [CollectionRef] = []
+    var people: [CollectionRef] = []
+    var appleArtists: [AppleSearch.Artist] = []
+    var searching = false
+    var searched = false
+    var error: String?
+    var selected = Set<String>()
+    var matches: [String: LibraryMatch] = [:]
+    var path = NavigationPath()
+    private var task: Task<Void, Never>?
+    private var run = 0
+
+    var isEmpty: Bool { songs.isEmpty && collections.isEmpty && people.isEmpty && appleArtists.isEmpty }
+
+    func clear() {
+        songs = []; collections = []; people = []; appleArtists = []; selected = []; matches = [:]; error = nil; searched = false
+    }
+
+    func reset() { task?.cancel(); run += 1; searching = false; term = ""; clear() }
+
+    func search(_ controller: QueueController, now: Bool) {
+        task?.cancel()
+        run += 1
+        let mine = run, src = source
+        let q = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { searching = false; clear(); return }
+        task = Task {
+            if !now { try? await Task.sleep(for: .milliseconds(src == .apple ? 450 : 700)) }
+            guard mine == run else { return }
+            searching = true
+            do {
+                var s: [TrackMetadata] = [], c: [CollectionRef] = [], p: [CollectionRef] = [], a: [AppleSearch.Artist] = []
+                switch src {
+                case .apple:
+                    let r = try await AppleSearch.search(q); s = r.songs; c = r.albums.map(AppleSearch.ref); a = r.artists
+                case .spotify:
+                    let r = try await SpotifySearch.search(q); s = r.tracks; c = r.albums; p = r.artists
+                case .soundcloud:
+                    let r = try await SoundCloudSearch.search(q); s = r.tracks; c = r.sets; p = r.users
+                }
+                guard mine == run else { return }
+                clear()
+                songs = s; collections = c; people = p; appleArtists = a
+                searched = true
+                searching = false
+                for m in s {
+                    let match = await controller.libraryMatch(m)
+                    guard mine == run else { return }
+                    matches[m.sourceURL] = match
+                }
+            } catch {
+                guard mine == run else { return }
+                clear()
+                searching = false
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Search Apple Music, Spotify or SoundCloud and download through the normal pipeline.
 struct SearchScreen: View {
     @Environment(QueueController.self) private var controller
-    @AppStorage("searchSource") private var source: SearchSource = .apple
-    @State private var term = ""
-    @State private var songs: [TrackMetadata] = []
-    @State private var collections: [CollectionRef] = []
-    @State private var people: [CollectionRef] = []
-    @State private var appleArtists: [AppleSearch.Artist] = []
-    @State private var searching = false
-    @State private var error: String?
-    @State private var searchTask: Task<Void, Never>?
-    @State private var selectedSongs = Set<String>()
-    @State private var inLibrary: [String: Bool] = [:]
-    @State private var path = NavigationPath()
-
-    private var isEmpty: Bool { songs.isEmpty && collections.isEmpty && people.isEmpty && appleArtists.isEmpty }
+    @Bindable var model: SearchModel
+    @FocusState private var focused: Bool
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $model.path) {
             VStack(spacing: 0) {
                 searchField.padding(16)
-                Divider()
                 content
             }
             .navigationTitle("Search")
-            .navigationDestination(for: CollectionRef.self) { CollectionDetail(ref: $0) }
+            .navigationDestination(for: CollectionRef.self) { ref in
+                if ref.kind == .spotifyArtist { SpotifyArtistDetail(artist: ref) } else { CollectionDetail(ref: ref) }
+            }
             .navigationDestination(for: AppleSearch.Artist.self) { ArtistDetail(artist: $0) }
             .toolbar {
                 // Source switch in the toolbar, like the Music app's scope control.
                 ToolbarItem(placement: .principal) {
-                    Picker("Search in", selection: $source) {
+                    Picker("Search in", selection: $model.source) {
                         ForEach(SearchSource.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
@@ -45,34 +103,36 @@ struct SearchScreen: View {
                     .fixedSize()
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    if !selectedSongs.isEmpty {
+                    if !model.selected.isEmpty {
                         Button {
-                            controller.enqueue(songs.filter { selectedSongs.contains($0.sourceURL) })
-                            selectedSongs = []
+                            controller.enqueue(model.songs.filter { model.selected.contains($0.sourceURL) })
+                            model.selected = []
                         } label: {
-                            Label("Download \(selectedSongs.count) Selected", systemImage: "arrow.down.circle")
+                            Label("Download \(model.selected.count) Selected", systemImage: "arrow.down.circle")
                         }
+                        .labelStyle(.titleAndIcon)
                     }
                 }
             }
-            .onChange(of: source) { _, _ in clear(); run(immediately: true) }
+            .onChange(of: model.source) { _, _ in model.clear(); model.search(controller, now: true) }
+            .onAppear { focused = true }
         }
     }
 
     private var searchField: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.title3).foregroundStyle(.secondary)
-                TextField(source == .apple ? "Songs, artists, albums" : "Tracks, sets, artists on SoundCloud", text: $term)
-                    .textFieldStyle(.plain)
-                    .font(.title3)
-                    .onSubmit { run(immediately: true) }
-                    .onChange(of: term) { _, _ in run(immediately: false) }
-                if searching { ProgressView().controlSize(.small) }
-                if !term.isEmpty {
-                    Button { term = ""; clear() } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                }
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").font(.title3).foregroundStyle(.secondary)
+            TextField(model.source == .soundcloud ? "Tracks, sets, artists on SoundCloud" : "Songs, artists, albums", text: $model.term)
+                .textFieldStyle(.plain)
+                .font(.title3)
+                .focused($focused)
+                .onSubmit { model.search(controller, now: true) }
+                .onChange(of: model.term) { _, _ in model.search(controller, now: false) }
+            ProgressView().controlSize(.small).opacity(model.searching ? 1 : 0)
+            if !model.term.isEmpty {
+                Button { model.reset(); focused = true } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("Clear search")
             }
         }
         .padding(14)
@@ -80,41 +140,39 @@ struct SearchScreen: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let error {
-            ContentUnavailableView("Search failed", systemImage: "wifi.exclamationmark", description: Text(error))
-                .frame(maxHeight: .infinity)
-        } else if isEmpty {
-            ContentUnavailableView(term.isEmpty ? "Search \(source.rawValue)" : (searching ? "Searching…" : "No results"),
-                                   systemImage: source == .apple ? "music.note" : "cloud",
-                                   description: Text(term.isEmpty ? "Find a song, album, or artist, then download it the same way as a pasted link." : ""))
-                .frame(maxHeight: .infinity)
+        if let error = model.error {
+            TopMessage("Search failed", symbol: "wifi.exclamationmark", text: error)
+        } else if model.isEmpty {
+            TopMessage(model.searching ? "Searching…" : (model.searched ? "No results" : "Search \(model.source.rawValue)"),
+                       symbol: model.source == .soundcloud ? "cloud" : "music.note",
+                       text: model.searched || model.searching ? "" : "Find a song, album, or artist, then download it the same way as a pasted link.")
         } else {
             List {
-                if !songs.isEmpty {
-                    Section(source == .apple ? "Songs" : "Tracks") {
-                        ForEach(songs, id: \.sourceURL) { song in
-                            TrackRow(track: song, selected: selectedSongs.contains(song.sourceURL), inLibrary: inLibrary[song.sourceURL],
-                                     showAlbum: source == .apple) { on in
-                                if on { selectedSongs.insert(song.sourceURL) } else { selectedSongs.remove(song.sourceURL) }
+                if !model.songs.isEmpty {
+                    Section(model.source == .soundcloud ? "Tracks" : "Songs") {
+                        ForEach(model.songs, id: \.sourceURL) { song in
+                            TrackRow(track: song, selected: model.selected.contains(song.sourceURL), match: model.matches[song.sourceURL] ?? .none,
+                                     showAlbum: model.source != .soundcloud) { on in
+                                if on { model.selected.insert(song.sourceURL) } else { model.selected.remove(song.sourceURL) }
                             } download: {
                                 controller.enqueue([song])
                             }
                         }
                     }
                 }
-                if !collections.isEmpty {
-                    Section(source == .apple ? "Albums" : "Sets") {
-                        ForEach(collections) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
+                if !model.collections.isEmpty {
+                    Section(model.source == .soundcloud ? "Sets" : "Albums") {
+                        ForEach(model.collections) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
                     }
                 }
-                if !people.isEmpty {
+                if !model.people.isEmpty {
                     Section("Artists") {
-                        ForEach(people) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
+                        ForEach(model.people) { c in NavigationLink(value: c) { CollectionRow(ref: c) } }
                     }
                 }
-                if !appleArtists.isEmpty {
+                if !model.appleArtists.isEmpty {
                     Section("Artists") {
-                        ForEach(appleArtists) { artist in
+                        ForEach(model.appleArtists) { artist in
                             NavigationLink(value: artist) {
                                 Label {
                                     VStack(alignment: .leading) {
@@ -130,42 +188,53 @@ struct SearchScreen: View {
             .listStyle(.inset)
         }
     }
+}
 
-    private func clear() {
-        songs = []; collections = []; people = []; appleArtists = []; selectedSongs = []; error = nil
-    }
+struct SpotifyArtistDetail: View {
+    let artist: CollectionRef
+    @State private var result: SpotifySearch.Discography?
+    @State private var error: String?
 
-    private func run(immediately: Bool) {
-        searchTask?.cancel()
-        let q = term
-        let src = source
-        searchTask = Task {
-            if !immediately { try? await Task.sleep(for: .milliseconds(src == .apple ? 450 : 700)) }
-            guard !Task.isCancelled, !q.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-            searching = true
-            defer { searching = false }
-            do {
-                switch src {
-                case .apple:
-                    let r = try await AppleSearch.search(q)
-                    guard !Task.isCancelled else { return }
-                    clear()
-                    songs = r.songs; collections = r.albums.map(AppleSearch.ref); appleArtists = r.artists
-                case .soundcloud:
-                    let r = try await SoundCloudSearch.search(q)
-                    guard !Task.isCancelled else { return }
-                    clear()
-                    songs = r.tracks; collections = r.sets; people = r.users
+    var body: some View {
+        VStack(spacing: 0) {
+            if let r = result {
+                if r.partial {
+                    Label("Partial list: Spotify returned \(r.albums.count) of \(r.total) releases.", systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
                 }
-                var status: [String: Bool] = [:]
-                for s in songs {
-                    if case .unique = await controller.libraryStatus(s) { status[s.sourceURL] = false } else { status[s.sourceURL] = true }
+                if r.albums.isEmpty {
+                    TopMessage("No albums found", symbol: "square.stack", text: "")
+                } else {
+                    List(r.albums) { a in NavigationLink(value: a) { CollectionRow(ref: a) } }.listStyle(.inset)
                 }
-                inLibrary = status
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+            } else if let error {
+                TopMessage("Couldn't load albums", symbol: "exclamationmark.triangle", text: error)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .navigationTitle(artist.title)
+        .task {
+            guard result == nil else { return }
+            do { result = try await SpotifySearch.albums(ofArtist: artist.id) } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+}
+
+/// An empty or error state near the top of a page, not floating mid-window.
+struct TopMessage: View {
+    let title: String, symbol: String, text: String
+    init(_ title: String, symbol: String, text: String) { self.title = title; self.symbol = symbol; self.text = text }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(.tertiary)
+            Text(title).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
+            if !text.isEmpty { Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360) }
+        }
+        .padding(.horizontal, 16).padding(.top, 56)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -173,9 +242,10 @@ struct SearchScreen: View {
 struct CollectionDetail: View {
     @Environment(QueueController.self) private var controller
     let ref: CollectionRef
+    private var isAlbum: Bool { ref.kind == .appleAlbum || ref.kind == .spotifyAlbum }
     @State private var tracks: [TrackMetadata] = []
     @State private var selected = Set<String>()
-    @State private var inLibrary: [String: Bool] = [:]
+    @State private var matches: [String: LibraryMatch] = [:]
     @State private var loading = true
     @State private var error: String?
 
@@ -186,22 +256,22 @@ struct CollectionDetail: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(ref.title).font(.title2.weight(.semibold)).lineLimit(2)
                     Text(ref.subtitle).font(.title3).foregroundStyle(.secondary)
-                    Text([ref.year, "\(loading ? ref.trackCount : tracks.count) tracks"].compactMap { $0 }.joined(separator: " · "))
+                    Text([ref.year, loading && ref.trackCount == 0 ? nil : "\(loading ? ref.trackCount : tracks.count) tracks"].compactMap { $0 }.joined(separator: " · "))
                         .font(.callout).foregroundStyle(.secondary)
                     HStack {
                         Button {
-                            controller.enqueue(tracks, collection: ref)
-                        } label: { Label(ref.kind == .appleAlbum ? "Download Album" : "Download All", systemImage: "arrow.down.circle.fill") }
+                            controller.enqueue(tracks, collection: ref, total: tracks.count)
+                        } label: { Label(isAlbum ? "Download Album" : "Download All", systemImage: "arrow.down.circle.fill") }
                             .buttonStyle(.borderedProminent)
                             .disabled(tracks.isEmpty)
                         Button {
-                            controller.enqueue(tracks.filter { selected.contains($0.sourceURL) }, collection: ref)
+                            controller.enqueue(tracks.filter { selected.contains($0.sourceURL) }, collection: ref, total: tracks.count)
                             selected = []
                         } label: { Text("Download \(selected.count) Selected") }
                             .disabled(selected.isEmpty)
                         Menu("Select") {
                             Button("All") { selected = Set(tracks.map(\.sourceURL)) }
-                            Button("Not in Library") { selected = Set(tracks.filter { inLibrary[$0.sourceURL] != true }.map(\.sourceURL)) }
+                            Button("Not in Library") { selected = Set(tracks.filter { matches[$0.sourceURL] != .inLibrary }.map(\.sourceURL)) }
                             Button("None") { selected = [] }
                         }
                         .fixedSize()
@@ -215,12 +285,12 @@ struct CollectionDetail: View {
             if loading {
                 ProgressView().frame(maxHeight: .infinity)
             } else if let error {
-                ContentUnavailableView("Couldn't load tracks", systemImage: "exclamationmark.triangle", description: Text(error))
+                TopMessage("Couldn't load tracks", symbol: "exclamationmark.triangle", text: error)
             } else {
                 List {
                     ForEach(Array(tracks.enumerated()), id: \.element.sourceURL) { i, t in
-                        TrackRow(track: t, selected: selected.contains(t.sourceURL), inLibrary: inLibrary[t.sourceURL],
-                                 showAlbum: false, number: ref.kind == .appleAlbum ? (t.trackNumber ?? i + 1) : nil) { on in
+                        TrackRow(track: t, selected: selected.contains(t.sourceURL), match: matches[t.sourceURL] ?? .none,
+                                 showAlbum: false, number: isAlbum ? (t.trackNumber ?? i + 1) : nil) { on in
                             if on { selected.insert(t.sourceURL) } else { selected.remove(t.sourceURL) }
                         } download: {
                             controller.enqueue([t])
@@ -232,17 +302,19 @@ struct CollectionDetail: View {
         }
         .navigationTitle(ref.title)
         .task {
+            guard tracks.isEmpty else { return }
             do {
-                tracks = ref.kind == .appleAlbum
-                    ? try await AppleSearch.tracks(ofAlbum: Int(ref.id) ?? 0)
-                    : try await SoundCloudSearch.tracks(of: ref)
+                switch ref.kind {
+                case .appleAlbum: tracks = try await AppleSearch.tracks(ofAlbum: Int(ref.id) ?? 0)
+                case .spotifyAlbum: tracks = try await SpotifySearch.tracks(ofAlbum: ref)
+                default: tracks = try await SoundCloudSearch.tracks(of: ref)
+                }
                 loading = false
                 for t in tracks {
-                    if case .unique = await controller.libraryStatus(t) { inLibrary[t.sourceURL] = false } else { inLibrary[t.sourceURL] = true }
+                    matches[t.sourceURL] = await controller.libraryMatch(t)
                 }
             } catch {
-                self.error = error.localizedDescription
-                loading = false
+                if !Task.isCancelled { self.error = error.localizedDescription; loading = false }
             }
         }
     }
@@ -278,7 +350,7 @@ struct CollectionRow: View {
     var body: some View {
         HStack(spacing: 12) {
             ArtworkThumb(url: ref.artworkURL, size: 42)
-                .clipShape(ref.kind == .soundcloudUser ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 6)))
+                .clipShape(ref.kind == .soundcloudUser || ref.kind == .spotifyArtist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 6)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(ref.title).font(.body.weight(.medium)).lineLimit(1)
                 Text([ref.subtitle, ref.year, ref.trackCount > 0 ? "\(ref.trackCount) tracks" : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
@@ -292,7 +364,7 @@ struct CollectionRow: View {
 struct TrackRow: View {
     let track: TrackMetadata
     let selected: Bool
-    let inLibrary: Bool?
+    let match: LibraryMatch
     var showAlbum = true
     var number: Int? = nil
     let toggle: (Bool) -> Void
@@ -314,13 +386,17 @@ struct TrackRow: View {
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            if inLibrary == true { Pill(text: "In library", symbol: "checkmark", tint: .green) }
+            switch match {
+            case .inLibrary: Pill(text: "In library", symbol: "checkmark", tint: .green)
+            case .possible: Pill(text: "Possible match", symbol: "questionmark", tint: .orange)
+            case .none: EmptyView()
+            }
             if let d = track.duration {
                 Text(String(format: "%d:%02d", Int(d) / 60, Int(d) % 60)).monospacedDigit().foregroundStyle(.secondary)
             }
             Button(action: download) { Image(systemName: "arrow.down.circle").font(.title3) }
                 .buttonStyle(.borderless)
-                .help(inLibrary == true ? "Already in your library; Crate will skip it" : "Download")
+                .help(match == .inLibrary ? "Already in your library; Crate will skip it" : match == .possible ? "Same name as a file you have, but the length differs or is unknown. Crate will ask." : "Download")
         }
         .padding(.vertical, 2)
     }

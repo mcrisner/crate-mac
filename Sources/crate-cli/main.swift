@@ -69,6 +69,17 @@ func main() async {
         }
         return
     }
+    if let i = args.firstIndex(of: "--sp-search"), i + 1 < args.count {
+        do {
+            let t0 = Date(), r = try await SpotifySearch.search(args[i + 1])
+            print(String(format: "%.1fs", Date().timeIntervalSince(t0)), r.tracks.count, "tracks", r.albums.count, "albums", r.artists.count, "artists")
+            for t in r.tracks.prefix(3) { print("track \(t.displayArtist) – \(t.taggedTitle) [\(t.album ?? "")] \(Int(t.duration ?? 0))s \(t.sourceURL)") }
+            for a in r.albums.prefix(3) { print("album \(a.title) · \(a.subtitle) · \(a.year ?? "") · \(a.trackCount)") }
+            if let a = r.albums.first { let t = try await SpotifySearch.tracks(ofAlbum: a); print("album tracks \(t.count):", t.prefix(3).map { "\($0.trackNumber ?? 0). \($0.title) \($0.date ?? "-")" }) }
+            if let a = r.artists.first { let t1 = Date(), d = try await SpotifySearch.albums(ofArtist: a.id); print("artist \(a.title): \(d.albums.count) of \(d.total)", String(format: "%.1fs", Date().timeIntervalSince(t1)), d.albums.prefix(3).map { "\($0.title) \($0.year ?? "") \($0.trackCount)" }) }
+        } catch { print("ERR \(error.localizedDescription)") }
+        return
+    }
     if let i = args.firstIndex(of: "--sc-search"), i + 1 < args.count {
         do {
             let r = try await SoundCloudSearch.search(args[i + 1])

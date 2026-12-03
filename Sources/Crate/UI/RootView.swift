@@ -13,6 +13,7 @@ struct RootView: View {
     @Environment(QueueController.self) private var controller
     @State private var selection: SidebarItem? = .queue
     @State private var showSetup = false
+    @State private var search = SearchModel()
 
     var body: some View {
         NavigationSplitView {
@@ -49,7 +50,7 @@ struct RootView: View {
             Group {
                 switch selection ?? .queue {
                 case .queue: QueueScreen()
-                case .search: SearchScreen()
+                case .search: SearchScreen(model: search)
                 case .upgrades: UpgradesScreen()
                 case .attention: AttentionScreen()
                 case .history: HistoryScreen()
