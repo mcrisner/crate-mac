@@ -38,7 +38,7 @@ public struct AppSettings: Sendable {
     }
     /// Seconds within which two same-name tracks count as the same recording.
     public static var durationTolerance: Double {
-        get { let v = d.double(forKey: "durationTolerance"); return v == 0 ? 2.0 : v }
+        get { let v = d.double(forKey: "durationTolerance"); return v == 0 ? 10 : v }
         set { d.set(newValue, forKey: "durationTolerance") }
     }
 }

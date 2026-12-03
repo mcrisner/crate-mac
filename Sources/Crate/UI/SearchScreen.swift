@@ -342,11 +342,15 @@ struct TopMessage: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if spotify {
-                SpotifyMark().foregroundStyle(.tertiary)
-            } else {
-                Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(.tertiary)
+            // Symbols differ in height; a fixed box keeps the text in place.
+            Group {
+                if spotify {
+                    SpotifyMark().foregroundStyle(.tertiary)
+                } else {
+                    Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(.tertiary)
+                }
             }
+            .frame(height: 40)
             Text(title).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
             if !text.isEmpty { Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360) }
         }
