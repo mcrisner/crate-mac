@@ -22,26 +22,26 @@ func render(_ scale: CGFloat) -> NSBitmapImageRep {
     // Soft glow behind each icon spot (icons sit at y = 190 from the top).
     for cx in [CGFloat(170), 470] {
         let g = NSGradient(colors: [color(0x38BDF8, 0.10), color(0x38BDF8, 0)])!
-        g.draw(fromCenter: CGPoint(x: cx, y: H - 190), radius: 0, toCenter: CGPoint(x: cx, y: H - 190), radius: 120, options: [])
+        g.draw(fromCenter: CGPoint(x: cx, y: H - 190), radius: 0, toCenter: CGPoint(x: cx, y: H - 190), radius: 130, options: [])
     }
 
     // Arrow between the icons.
-    let y = H - 190, x0: CGFloat = 262, x1: CGFloat = 378
+    let y = H - 190, x0: CGFloat = 268, x1: CGFloat = 372
     let shaft = NSBezierPath()
     shaft.move(to: CGPoint(x: x0, y: y)); shaft.line(to: CGPoint(x: x1, y: y))
     shaft.move(to: CGPoint(x: x1 - 14, y: y + 13)); shaft.line(to: CGPoint(x: x1, y: y)); shaft.line(to: CGPoint(x: x1 - 14, y: y - 13))
-    shaft.lineWidth = 5; shaft.lineCapStyle = .round; shaft.lineJoinStyle = .round
+    shaft.lineWidth = 6; shaft.lineCapStyle = .round; shaft.lineJoinStyle = .round
     ctx.saveGState()
-    ctx.addPath(shaft.cgPath); ctx.setLineWidth(5); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+    ctx.addPath(shaft.cgPath); ctx.setLineWidth(6); ctx.setLineCap(.round); ctx.setLineJoin(.round)
     ctx.replacePathWithStrokedPath(); ctx.clip()
     NSGradient(starting: color(0x34D399), ending: color(0x0EA5E9))!.draw(in: CGRect(x: x0 - 4, y: y - 20, width: x1 - x0 + 8, height: 40), angle: 0)
     ctx.restoreGState()
 
     // Caption.
     let p = NSMutableParagraphStyle(); p.alignment = .center
-    let s = NSAttributedString(string: "Drag Crate into Applications", attributes: [
-        .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.55), .paragraphStyle: p])
-    s.draw(in: CGRect(x: 0, y: 58, width: W, height: 20))
+    let s = NSAttributedString(string: "Drag Crate into Applications, then open it", attributes: [
+        .font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.7), .paragraphStyle: p])
+    s.draw(in: CGRect(x: 0, y: 62, width: W, height: 22))
 
     NSGraphicsContext.restoreGraphicsState()
     return rep

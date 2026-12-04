@@ -19,6 +19,7 @@ struct CrateApp: App {
                     controller.onBatchFinished = { batch in Notifier.batchFinished(batch) }
                     Notifier.requestAuthorization()
                     updater.checkInBackground()
+                    InstallDisk.ejectIfOpen()
                     await controller.bootstrap()
                 }
         }
@@ -120,6 +121,24 @@ final class Updater: NSObject, SPUUpdaterDelegate {
             if let e, e.domain == SUSparkleErrorDomain, e.code != Int(SUError.noUpdateError.rawValue),
                e.code != Int(SUError.installationCanceledError.rawValue) {
                 status = "Couldn't check: \(e.localizedDescription)"
+            }
+        }
+    }
+}
+
+/// After you drag Crate into Applications and open it, the install disk
+/// (and its Finder window) goes away by itself.
+enum InstallDisk {
+    static func ejectIfOpen() {
+        guard Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
+        Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            for v in fm.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? [] {
+                guard v.path.hasPrefix("/Volumes/Crate"),
+                      fm.fileExists(atPath: v.appendingPathComponent("Crate.app").path),
+                      (try? fm.destinationOfSymbolicLink(atPath: v.appendingPathComponent("Applications").path)) == "/Applications"
+                else { continue }
+                try? NSWorkspace.shared.unmountAndEjectDevice(at: v)
             }
         }
     }
