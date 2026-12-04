@@ -286,7 +286,7 @@ struct SettingsView: View {
                     Spacer()
                     if updater.checking { ProgressView().controlSize(.small) }
                     if updater.available != nil {
-                        Button("Install") { updater.checkWithWindow() }
+                        Button("Install") { updater.install() }
                     }
                     // Answers here, in Settings, so the window stays open.
                     Button("Check for Updates") { updater.checkInline() }

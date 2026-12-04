@@ -84,7 +84,18 @@ final class Updater: NSObject, SPUUpdaterDelegate {
 
     /// The menu item and the Install button: Sparkle's window, which also says
     /// when you're up to date.
-    func checkWithWindow() { sparkle.checkForUpdates(nil) }
+    /// With Settings open, Check for Updates answers in its Updates row
+    /// instead, so no "up to date" popup takes the focus from Settings.
+    func checkWithWindow() {
+        if settingsOpen { checkInline() } else { sparkle.checkForUpdates(nil) }
+    }
+
+    /// Install: Sparkle's window, which downloads, swaps and relaunches.
+    func install() { sparkle.checkForUpdates(nil) }
+
+    private var settingsOpen: Bool {
+        NSApp.windows.contains { $0.isVisible && (($0.identifier?.rawValue.contains("Settings") ?? false) || $0.title.hasSuffix("Settings")) }
+    }
 
     /// Settings' Check for Updates: answers in the Updates row, no window.
     func checkInline() {

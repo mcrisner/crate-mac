@@ -35,9 +35,9 @@ struct RootView: View {
                             Image(systemName: "folder.fill").foregroundStyle(.secondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(AppSettings.libraryFolder.lastPathComponent).font(.callout.weight(.medium))
-                                Text([controller.indexStatus, controller.fingerprintStatus].compactMap { $0 }.joined(separator: "\n"))
+                                Text(controller.indexStatus ?? "")
                                     .font(.caption).foregroundStyle(.secondary)
-                                    .lineLimit(2)
+                                    .lineLimit(1)
                             }
                             Spacer(minLength: 0)
                         }
