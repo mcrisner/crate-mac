@@ -45,6 +45,15 @@ final class NormalizerTests: XCTestCase {
         XCTAssertEqual(links[1].canonical, "https://soundcloud.com/maymung/ninajirachiipodtouchmaymungremix")
     }
 
+    func testPromoRemovedVersionsKept() {
+        for (a, b) in [("X (Letch Hard Edit) [FREE DL]", "X (Letch Hard Edit)"), ("X (Y Remix) Free DL", "X (Y Remix)"), ("[PREMIERE] A - B", "A - B"),
+                       ("X (OFFICIAL MUSIC VIDEO)", "X"), ("X (Y Remix) [SUPPORTED BY Z]", "X (Y Remix)"), ("X (Out Now)", "X"),
+                       ("X (feat. A) [VIP]", "X (feat. A) [VIP]"), ("Free Download", "Free Download"), ("Out Now", "Out Now"),
+                       ("II. Zealots of Stockholm [Free Information]", "II. Zealots of Stockholm [Free Information]")] {
+            XCTAssertEqual(Normalizer.withoutPromo(a), b)
+        }
+    }
+
     func testSanitize() {
         XCTAssertEqual(LibraryMover.sanitize("AC/DC - What?: \"Live\""), "AC-DC - What-- -Live-")
     }

@@ -22,6 +22,19 @@ public enum Normalizer {
         #"^free (dl|download)$"#, #"^out now$"#, #"^visuali[sz]er$"#, #"^radio$"#,
     ]
 
+    private static let promo = #"(?:free ?dl|free ?download|out now!?|download for full mix|premiere|supported by [^\])]*|official (?:music )?video|official audio|\d+k freebie)"#
+
+    /// Removes promo tags from an upload's title: "(FREE DL)", "[Out Now]",
+    /// a trailing "Free Download". Version names are never touched.
+    public static func withoutPromo(_ title: String) -> String {
+        var s = title
+        for (p, r) in [(#"\s*[\(\[]\s*"# + promo + #"\s*[\)\]]\s*"#, " "), (#"\s+(?:free ?dl|free ?download|official audio)\s*$"#, ""), (#"\s{2,}"#, " ")] {
+            s = s.replacingOccurrences(of: p, with: r, options: [.regularExpression, .caseInsensitive])
+        }
+        s = s.trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? title : s
+    }
+
     /// Lowercase, strip accents and width variants.
     public static func fold(_ s: String) -> String {
         s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US"))

@@ -170,7 +170,7 @@ public enum SoundCloudResolver {
     }
 
     static func map(_ j: [String: Any], fallbackURL: String) -> TrackMetadata {
-        let rawTitle = (j["title"] as? String) ?? "Unknown"
+        let rawTitle = Normalizer.withoutPromo((j["title"] as? String) ?? "Unknown")
         let uploader = (j["uploader"] as? String) ?? (j["channel"] as? String) ?? "Unknown"
         var artists = [uploader]
         var title = rawTitle
