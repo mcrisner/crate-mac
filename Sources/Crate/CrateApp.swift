@@ -71,23 +71,28 @@ final class Updater {
 
     /// Runs in the background on every launch (quiet: a popup only when
     /// there's a newer version), and from the menu or Settings.
-    func check(quiet: Bool) async {
+    /// Newest release found, if newer than this one.
+    var available: UpdateCheck.Release?
+
+    func check(quiet: Bool, inline: Bool = false) async {
         guard !checking else { return }
         checking = true
         defer { checking = false }
         do {
             let r = try await UpdateCheck.newer()
+            available = r
             if let r {
                 status = "Crate \(r.version) is available"
+                if inline { return }
                 if quiet, UserDefaults.standard.string(forKey: "skippedVersion") == r.version { return }
                 found = r
             } else {
                 status = "Crate is up to date"
-                if !quiet { alert = "Crate \(UpdateCheck.currentVersion) is the newest version." }
+                if !quiet && !inline { alert = "Crate \(UpdateCheck.currentVersion) is the newest version." }
             }
         } catch {
             status = "Couldn't check: \(error.localizedDescription)"
-            if !quiet { alert = "Couldn't check for updates: \(error.localizedDescription)" }
+            if !quiet && !inline { alert = "Couldn't check for updates: \(error.localizedDescription)" }
         }
     }
 }

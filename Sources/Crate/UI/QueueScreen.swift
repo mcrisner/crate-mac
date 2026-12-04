@@ -67,13 +67,9 @@ struct QueueScreen: View {
         .navigationTitle("Queue")
         .toolbar {
             ToolbarItemGroup {
-                if clipboardHasLink {
-                    Button { pasteFromClipboard() } label: { Label("Paste Link", systemImage: "doc.on.clipboard").toolbarLabel(last: false) }
-                        .help("Add the link on the clipboard")
-                }
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
-                } label: { Label("Library", systemImage: "folder").toolbarLabel(first: !clipboardHasLink, last: false) }
+                } label: { Label("Library", systemImage: "folder").toolbarLabel(last: false) }
                     .help("Show the library folder in Finder")
                 Button { showRekordbox = true } label: { Label("rekordbox", systemImage: "music.note.list").toolbarLabel(first: false) }
                     .help("How to bring Crate playlists into rekordbox")
@@ -110,7 +106,7 @@ struct QueueScreen: View {
                 Image(systemName: "link").font(.title3).foregroundStyle(.secondary)
                 editor
                 if clipboardHasLink && text.isEmpty && staged.isEmpty {
-                    Button("Paste") { pasteFromClipboard() }.help("Add the link on the clipboard")
+                    Button("Paste Link") { pasteFromClipboard() }.help("Add the link on the clipboard")
                 }
                 Button(pending.count > 1 ? "Add \(pending.count) to Queue" : "Add to Queue") { submit() }
                     .keyboardShortcut(.return, modifiers: .command)

@@ -145,9 +145,6 @@ struct SetupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Set up Crate").font(.title2.weight(.semibold))
-            Text("Crate keeps its own copies of the download engines in ~/Library/Application Support/Crate, so your system Python is never touched. Nothing installs until you confirm it.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: 0) {
                 ForEach(controller.dependencies) { dep in
@@ -288,7 +285,11 @@ struct SettingsView: View {
                     }
                     Spacer()
                     if updater.checking { ProgressView().controlSize(.small) }
-                    Button("Check for Updates") { Task { await updater.check(quiet: false) } }
+                    if let r = updater.available {
+                        Button("Download") { NSWorkspace.shared.open(r.download ?? r.page) }
+                    }
+                    // Answers here, in Settings, so the window stays open.
+                    Button("Check for Updates") { Task { await updater.check(quiet: false, inline: true) } }
                         .disabled(updater.checking)
                 }
             }
