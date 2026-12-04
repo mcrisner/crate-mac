@@ -277,6 +277,11 @@ struct SettingsView: View {
                 Stepper("Pause between Upgrades scans: \(scanPause.formatted()) s", value: $scanPause, in: 0.5...10, step: 0.5)
                     .onChange(of: scanPause) { _, v in AppSettings.scanPause = v }
             }
+            Section {
+                LabeledContent("Version") {
+                    Text(UpdateCheck.currentVersion).monospacedDigit().textSelection(.enabled).foregroundStyle(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(width: 520)
