@@ -281,11 +281,11 @@ struct SettingsView: View {
                     .onChange(of: scanPause) { _, v in AppSettings.scanPause = v }
             }
             Section("Updates") {
-                LabeledContent("Version") {
-                    Text(UpdateCheck.currentVersion).monospacedDigit().textSelection(.enabled).foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text(updater.status ?? "Crate checks each time it opens.").font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Crate \(UpdateCheck.currentVersion)").monospacedDigit().textSelection(.enabled)
+                        if let s = updater.status { Text(s).font(.caption).foregroundStyle(.secondary) }
+                    }
                     Spacer()
                     if updater.checking { ProgressView().controlSize(.small) }
                     Button("Check for Updates") { Task { await updater.check(quiet: false) } }

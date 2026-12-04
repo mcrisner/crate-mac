@@ -77,13 +77,12 @@ final class Updater {
         defer { checking = false }
         do {
             let r = try await UpdateCheck.newer()
-            let when = Date().formatted(date: .omitted, time: .shortened)
             if let r {
-                status = "Crate \(r.version) is available (checked \(when))."
+                status = "Crate \(r.version) is available"
                 if quiet, UserDefaults.standard.string(forKey: "skippedVersion") == r.version { return }
                 found = r
             } else {
-                status = "You're up to date (checked \(when))."
+                status = "Crate is up to date"
                 if !quiet { alert = "Crate \(UpdateCheck.currentVersion) is the newest version." }
             }
         } catch {

@@ -510,6 +510,7 @@ struct TrackRow: View {
                 .padding(.trailing, -4)
             if let number {
                 Text("\(number)").monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 18, alignment: .leading)
+                    .padding(.trailing, -4)
             } else {
                 ArtworkThumb(url: thumb(track.artworkURL), size: 36)
             }
