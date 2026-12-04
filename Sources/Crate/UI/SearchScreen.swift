@@ -76,12 +76,11 @@ final class SearchModel {
     }
 
     /// Opens the Spotify or SoundCloud session before you start typing.
+    /// Opens the Spotify and SoundCloud sessions in the background as soon as
+    /// Search opens, so the first search on either source has no wait.
     func warm() {
-        switch source {
-        case .spotify: Task.detached { await SpotifySearch.warm() }
-        case .soundcloud: Task.detached { await SoundCloudSearch.warm() }
-        case .apple: break
-        }
+        Task.detached(priority: .utility) { await SpotifySearch.warm() }
+        Task.detached(priority: .utility) { await SoundCloudSearch.warm() }
     }
 
     var isEmpty: Bool { songs.isEmpty && collections.isEmpty && people.isEmpty && appleArtists.isEmpty }
@@ -425,23 +424,24 @@ struct CollectionDetail: View {
         }
     }
 
+    private var missing: Int { tracks.filter { matches[$0.sourceURL] != .inLibrary }.count }
+    private var checked: Bool { matches.count >= tracks.count }
+
     @ViewBuilder private var actions: some View {
-                        Button {
-                            controller.enqueue(tracks, collection: ref, total: tracks.count)
-                        } label: { Label(isAlbum ? "Download Album" : "Download All", systemImage: "arrow.down.circle.fill") }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(tracks.isEmpty)
-                        Button {
-                            controller.enqueue(tracks.filter { selected.contains($0.sourceURL) }, collection: ref, total: tracks.count)
-                            selected = []
-                        } label: { Text("Download \(selected.count) Selected") }
-                            .disabled(selected.isEmpty)
-                        Menu("Select") {
-                            Button("All") { selected = Set(tracks.map(\.sourceURL)) }
-                            Button("Not in Library") { selected = Set(tracks.filter { matches[$0.sourceURL] != .inLibrary }.map(\.sourceURL)) }
-                            Button("None") { selected = [] }
-                        }
-                        .fixedSize()
+        Button {
+            Task { await controller.enqueueMissing(tracks, collection: ref) }
+        } label: {
+            Label(!checked || missing == tracks.count ? (isAlbum ? "Download Album" : "Download All") : "Download \(missing) Not in Library",
+                  systemImage: "arrow.down.circle.fill")
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(tracks.isEmpty || !checked || missing == 0)
+        .help(missing == 0 && checked ? "Every track is already in your library" : "Tracks you already have stay out of the queue but stay in the playlist")
+        Button {
+            controller.enqueue(tracks.filter { selected.contains($0.sourceURL) }, collection: ref, total: tracks.count)
+            selected = []
+        } label: { Text("Download \(selected.count) Selected") }
+            .disabled(selected.isEmpty)
     }
 }
 
@@ -497,10 +497,12 @@ struct TrackRow: View {
     let download: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             Toggle("", isOn: Binding(get: { selected }, set: toggle))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
+                // A fixed box: centered against the row, the same distance from what follows.
+                .frame(width: 18, height: 36)
             if let number {
                 Text("\(number)").monospacedDigit().foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
             } else {

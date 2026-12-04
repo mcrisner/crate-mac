@@ -25,3 +25,20 @@ final class ClearTests: XCTestCase {
         XCTAssertTrue(c.batches.isEmpty)
     }
 }
+
+@MainActor
+final class EnqueueTests: XCTestCase {
+    func testOwnedTracksStayOutOfTheQueueButInThePlaylist() {
+        let c = QueueController()
+        c.attentionURL = FileManager.default.temporaryDirectory.appendingPathComponent("crate-eq-\(UUID().uuidString).json")
+        let t = ["a", "b", "c"].map { TrackMetadata(title: $0, artists: ["X"], sourceURL: "https://soundcloud.com/x/\($0)", source: .soundcloud) }
+        let owned = IndexedFile(path: "/lib/b.m4a", title: "b", artist: "X", isrc: nil, duration: 1, codec: "aac", bitrate: 160_000, fingerprint: nil)
+        let ref = CollectionRef(id: "1", kind: .soundcloudSet, title: "Set", subtitle: "", year: nil, trackCount: 3, artworkURL: nil, url: URL(string: "https://soundcloud.com/x/sets/s")!)
+        c.enqueue(t, collection: ref, total: 3, inLibrary: [t[1].sourceURL: owned])
+        XCTAssertEqual(c.items.map { $0.metadata!.title }, ["a", "c"])
+        let b = c.batches[0]
+        XCTAssertEqual(c.items(in: b).map { $0.metadata!.title }, ["a", "b", "c"])
+        XCTAssertEqual(c.items(in: b)[1].existingFile?.path, "/lib/b.m4a")
+        XCTAssertEqual(b.title, "Set"); XCTAssertTrue(c.lastNotice!.contains("1 already in library"))
+    }
+}

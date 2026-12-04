@@ -973,7 +973,17 @@ extension QueueController {
     /// Queues tracks picked in Search. They are already resolved, so they
     /// skip straight to the library check. Two or more tracks from one album
     /// become a batch, which also writes a rekordbox Inbox playlist.
-    public func enqueue(_ tracks: [TrackMetadata], collection: CollectionRef? = nil, total: Int? = nil) {
+    /// Download All on an album or set: tracks already in the library stay
+    /// out of the queue, but still go in its rekordbox playlist.
+    public func enqueueMissing(_ tracks: [TrackMetadata], collection: CollectionRef) async {
+        var have: [String: IndexedFile] = [:]
+        for t in tracks {
+            if case .duplicate(let f, _) = await libraryStatus(t) { have[t.sourceURL] = f }
+        }
+        enqueue(tracks, collection: collection, total: tracks.count, inLibrary: have)
+    }
+
+    public func enqueue(_ tracks: [TrackMetadata], collection: CollectionRef? = nil, total: Int? = nil, inLibrary: [String: IndexedFile] = [:]) {
         guard !tracks.isEmpty else { return }
         var children: [QueueItem] = []
         for (i, meta) in tracks.enumerated() {
@@ -982,6 +992,11 @@ extension QueueController {
             let item = QueueItem(link: link)
             item.metadata = meta
             item.position = i
+            if let f = inLibrary[meta.sourceURL] {
+                item.stage = .alreadyInLibrary
+                item.existingFile = f
+                item.message = "Already in library"
+            }
             item.append("Queued from Search")
             children.append(item)
         }
@@ -994,8 +1009,17 @@ extension QueueController {
             for c in children { c.batchID = batch.id }
             batches.insert(batch, at: 0)
         }
-        items.insert(contentsOf: children, at: 0)
-        lastNotice = children.count == 1 ? "Queued \(children[0].title)" : "Queued \(children.count) tracks"
+        let have = children.filter { $0.stage == .alreadyInLibrary }
+        let get = children.filter { $0.stage != .alreadyInLibrary }
+        // Already-owned tracks stay with their batch but out of sight.
+        for c in have where c.batchID != nil { cleared[c.id] = c }
+        items.insert(contentsOf: get, at: 0)
+        if get.isEmpty {
+            lastNotice = "All \(have.count) tracks are already in your library"
+            if let c = have.first { Task { await checkBatch(of: c) } }
+        } else {
+            lastNotice = (get.count == 1 ? "Queued \(get[0].title)" : "Queued \(get.count) tracks") + (have.isEmpty ? "" : " · \(have.count) already in library")
+        }
         pump()
     }
 

@@ -21,10 +21,9 @@ public struct AppSettings: Sendable {
         get { let v = d.integer(forKey: "concurrency"); return v == 0 ? 3 : v }
         set { d.set(max(1, min(newValue, 8)), forKey: "concurrency") }
     }
-    public static var opusFallback: OpusFallback {
-        get { OpusFallback(rawValue: d.string(forKey: "opusFallback") ?? "") ?? .aiff }
-        set { d.set(newValue.rawValue, forKey: "opusFallback") }
-    }
+    /// Opus-only sources become AIFF: rekordbox plays it, and decoding to
+    /// uncompressed audio adds no second round of lossy compression.
+    public static var opusFallback: OpusFallback { .aiff }
     /// Check the artist's SoundCloud for a better-sounding upload before
     /// using spotDL's YouTube Music match.
     public static var preferBestQuality: Bool {

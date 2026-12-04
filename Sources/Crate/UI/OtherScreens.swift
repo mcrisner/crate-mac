@@ -107,7 +107,13 @@ struct HistoryScreen: View {
                 }
             }
         }
-        .searchable(text: $search, prompt: "Search history")
+        .toolbar {
+            ToolbarItem {
+                TextField("Search history", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 180)
+            }
+        }
         .navigationTitle("History")
     }
 
@@ -209,13 +215,9 @@ struct SettingsView: View {
     @State private var cookies = AppSettings.cookiesFile?.path ?? ""
     @State private var concurrency = AppSettings.concurrency
     @State private var scanPause = AppSettings.scanPause
-    @State private var opus = AppSettings.opusFallback
+    @State private var cookieHelp = false
     @State private var tolerance = AppSettings.durationTolerance
     @State private var bestQuality = AppSettings.preferBestQuality
-    @State private var clientID = Keychain.get("spotify-client-id") ?? ""
-    @State private var clientSecret = Keychain.get("spotify-client-secret") ?? ""
-    @State private var odesliKey = Keychain.get("odesli-api-key") ?? ""
-    @State private var saved = false
 
     var body: some View {
         Form {
@@ -236,11 +238,19 @@ struct SettingsView: View {
                 }
             }
             Section("Downloads") {
-                LabeledContent("YouTube Music cookies") {
+                LabeledContent {
                     HStack {
                         Text(cookies.isEmpty ? "None (expect 128 kbps)" : cookies).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                         Button("Choose…") { choose(directory: false) { url in cookies = url.path; AppSettings.cookiesFile = url } }
                         if !cookies.isEmpty { Button("Clear") { cookies = ""; AppSettings.cookiesFile = nil } }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("YouTube Music cookies")
+                        Button { cookieHelp = true } label: { Image(systemName: "info.circle") }
+                            .buttonStyle(.borderless)
+                            .help("What this is and how to get it")
+                            .popover(isPresented: $cookieHelp, arrowEdge: .bottom) { CookieHelp() }
                     }
                 }
                 Toggle(isOn: $bestQuality) {
@@ -248,40 +258,10 @@ struct SettingsView: View {
                     Text("Before using YouTube Music (AAC 128, or 256 with cookies), check the artist's own SoundCloud upload for AAC 160 or a downloadable original.")
                 }
                 .onChange(of: bestQuality) { _, v in AppSettings.preferBestQuality = v }
-                Picker("Opus fallback format", selection: $opus) {
-                    ForEach(OpusFallback.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .onChange(of: opus) { _, v in AppSettings.opusFallback = v }
                 Stepper("Simultaneous downloads: \(concurrency)", value: $concurrency, in: 1...6)
                     .onChange(of: concurrency) { _, v in AppSettings.concurrency = v }
                 Stepper("Pause between Upgrades scans: \(scanPause.formatted()) s", value: $scanPause, in: 0.5...10, step: 0.5)
                     .onChange(of: scanPause) { _, v in AppSettings.scanPause = v }
-            }
-            Section {
-                TextField("Client ID", text: $clientID)
-                SecureField("Client secret", text: $clientSecret)
-                HStack {
-                    Spacer()
-                    Button("Save to Keychain") {
-                        Keychain.set("spotify-client-id", clientID.trimmingCharacters(in: .whitespaces))
-                        Keychain.set("spotify-client-secret", clientSecret.trimmingCharacters(in: .whitespaces))
-                        saved = true
-                    }
-                }
-                if saved { Text("Saved.").font(.caption).foregroundStyle(.secondary) }
-            } header: {
-                Text("Spotify developer app")
-            } footer: {
-                Text("Only used when spotDL's default mode can't read a link. Stored in your Keychain.").font(.caption).foregroundStyle(.secondary)
-            }
-            Section {
-                SecureField("song.link API key (optional)", text: $odesliKey)
-                    .onSubmit { Keychain.set("odesli-api-key", odesliKey) }
-                    .onChange(of: odesliKey) { _, v in Keychain.set("odesli-api-key", v) }
-            } header: {
-                Text("Cross-platform lookup")
-            } footer: {
-                Text("song.link works without a key at low volume.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -295,5 +275,23 @@ struct SettingsView: View {
         panel.canChooseFiles = !directory
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url { done(url) }
+    }
+}
+
+/// What the YouTube Music cookies file is for, and how to make one.
+struct CookieHelp: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("YouTube Music cookies").font(.headline)
+            Text("Without them, songs from Spotify and Apple Music links come from YouTube Music at AAC 128 kbps. With a YouTube Music Premium account's cookies, they come at AAC 256 kbps.")
+            Text("How to get them").font(.subheadline.weight(.semibold)).padding(.top, 4)
+            Text("1. Sign in to music.youtube.com in your browser with your Premium account.\n2. Use a cookies.txt export extension to save the site's cookies in Netscape format.\n3. Choose that file here.")
+            Text("Keep the file private: it can sign in to your account. If downloads drop back to 128 kbps, the cookies have expired, so export them again.")
+                .foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16)
+        .frame(width: 340)
     }
 }
