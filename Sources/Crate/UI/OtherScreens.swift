@@ -218,6 +218,7 @@ struct SetupView: View {
 
 struct SettingsView: View {
     @Environment(QueueController.self) private var controller
+    @Environment(Updater.self) private var updater
     @State private var library = AppSettings.libraryFolder.path
     @State private var cookies = AppSettings.cookiesFile?.path ?? ""
     @State private var concurrency = AppSettings.concurrency
@@ -246,9 +247,11 @@ struct SettingsView: View {
                             .frame(width: 56)
                             .labelsHidden()
                         Text("s").foregroundStyle(.secondary)
-                        Stepper("", value: $tolerance, in: 0.5...Double.greatestFiniteMagnitude, step: 0.5).labelsHidden()
+                        Stepper("", value: $tolerance, in: 1...Double.greatestFiniteMagnitude, step: 1).labelsHidden()
                     }
-                    .onChange(of: tolerance) { _, v in AppSettings.durationTolerance = max(0.5, v) }
+                    .onChange(of: tolerance) { _, v in
+                        if v < 1 { tolerance = 1 } else { AppSettings.durationTolerance = v }
+                    }
                 }
             }
             Section("Downloads") {
@@ -277,9 +280,16 @@ struct SettingsView: View {
                 Stepper("Pause between Upgrades scans: \(scanPause.formatted()) s", value: $scanPause, in: 0.5...10, step: 0.5)
                     .onChange(of: scanPause) { _, v in AppSettings.scanPause = v }
             }
-            Section {
+            Section("Updates") {
                 LabeledContent("Version") {
                     Text(UpdateCheck.currentVersion).monospacedDigit().textSelection(.enabled).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text(updater.status ?? "Crate checks each time it opens.").font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    if updater.checking { ProgressView().controlSize(.small) }
+                    Button("Check for Updates") { Task { await updater.check(quiet: false) } }
+                        .disabled(updater.checking)
                 }
             }
         }

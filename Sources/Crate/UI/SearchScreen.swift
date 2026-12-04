@@ -432,10 +432,11 @@ struct CollectionDetail: View {
             Task { await controller.enqueueMissing(tracks, collection: ref) }
         } label: {
             // Plain HStack: Label's icon sits too close to the text in this style.
-            HStack(spacing: 7) {
+            HStack(spacing: 4) {
                 Image(systemName: "arrow.down.circle.fill")
                 Text("Download All")
             }
+            .padding(.leading, -3)
         }
         .buttonStyle(.borderedProminent)
         .disabled(tracks.isEmpty || !checked || missing == 0)
@@ -505,6 +506,8 @@ struct TrackRow: View {
                 .toggleStyle(.checkbox)
                 .labelsHidden()
                 .fixedSize()
+                // Sits closer to the track number or artwork than the row's other gaps.
+                .padding(.trailing, -4)
             if let number {
                 Text("\(number)").monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 18, alignment: .leading)
             } else {

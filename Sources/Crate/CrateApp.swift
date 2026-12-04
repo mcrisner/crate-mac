@@ -37,6 +37,7 @@ struct CrateApp: App {
         Settings {
             SettingsView()
                 .environment(controller)
+                .environment(updater)
         }
     }
 }
@@ -64,20 +65,29 @@ enum Notifier {
 final class Updater {
     var found: UpdateCheck.Release?
     var alert: String?
+    /// Last result, shown in Settings › Updates.
+    var status: String?
+    var checking = false
 
+    /// Runs in the background on every launch (quiet: a popup only when
+    /// there's a newer version), and from the menu or Settings.
     func check(quiet: Bool) async {
-        let key = "lastUpdateCheck"
-        if quiet, let last = UserDefaults.standard.object(forKey: key) as? Date, Date().timeIntervalSince(last) < 86_400 { return }
+        guard !checking else { return }
+        checking = true
+        defer { checking = false }
         do {
             let r = try await UpdateCheck.newer()
-            UserDefaults.standard.set(Date(), forKey: key)
+            let when = Date().formatted(date: .omitted, time: .shortened)
             if let r {
+                status = "Crate \(r.version) is available (checked \(when))."
                 if quiet, UserDefaults.standard.string(forKey: "skippedVersion") == r.version { return }
                 found = r
-            } else if !quiet {
-                alert = "Crate \(UpdateCheck.currentVersion) is the newest version."
+            } else {
+                status = "You're up to date (checked \(when))."
+                if !quiet { alert = "Crate \(UpdateCheck.currentVersion) is the newest version." }
             }
         } catch {
+            status = "Couldn't check: \(error.localizedDescription)"
             if !quiet { alert = "Couldn't check for updates: \(error.localizedDescription)" }
         }
     }
