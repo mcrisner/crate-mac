@@ -1,6 +1,6 @@
 # Crate
 
-A crate-digging tool for DJs on macOS. Search Apple Music, Spotify and SoundCloud, or paste links, to download the best available audio, tagged into one library folder. Crate skips tracks you already have, finds higher-quality copies of files you own, and hands albums and playlists to rekordbox through an XML import.
+A crate-digging tool for DJs. Search Apple Music, Spotify and SoundCloud, or paste links, to download the best available audio, tagged into one library folder. Crate skips tracks you already have, finds higher-quality copies of files you own, and hands albums and playlists to rekordbox through an XML import.
 
 Requires macOS 26 or later on Apple Silicon.
 
