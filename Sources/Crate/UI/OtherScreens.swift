@@ -218,8 +218,6 @@ struct SettingsView: View {
     @Environment(Updater.self) private var updater
     @State private var library = AppSettings.libraryFolder.path
     @State private var cookies = AppSettings.cookiesFile?.path ?? ""
-    @State private var concurrency = AppSettings.concurrency
-    @State private var scanPause = AppSettings.scanPause
     @State private var cookieHelp = false
     @State private var tolerance = AppSettings.durationTolerance
     @State private var bestQuality = AppSettings.preferBestQuality
@@ -272,10 +270,6 @@ struct SettingsView: View {
                     Text("Before using YouTube Music (AAC 128, or 256 with cookies), check the artist's own SoundCloud upload for AAC 160 or a downloadable original.")
                 }
                 .onChange(of: bestQuality) { _, v in AppSettings.preferBestQuality = v }
-                Stepper("Simultaneous downloads: \(concurrency)", value: $concurrency, in: 1...6)
-                    .onChange(of: concurrency) { _, v in AppSettings.concurrency = v }
-                Stepper("Pause between Upgrades scans: \(scanPause.formatted()) s", value: $scanPause, in: 0.5...10, step: 0.5)
-                    .onChange(of: scanPause) { _, v in AppSettings.scanPause = v }
             }
             Section("Updates") {
                 HStack(spacing: 10) {

@@ -17,10 +17,8 @@ public struct AppSettings: Sendable {
         get { d.string(forKey: "cookiesFile").flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) } }
         set { d.set(newValue?.path, forKey: "cookiesFile") }
     }
-    public static var concurrency: Int {
-        get { let v = d.integer(forKey: "concurrency"); return v == 0 ? 3 : v }
-        set { d.set(max(1, min(newValue, 8)), forKey: "concurrency") }
-    }
+    /// Downloads at once. Fixed (no longer a setting); rate limits still back off.
+    public static var concurrency: Int { 3 }
     /// Opus-only sources become AIFF: rekordbox plays it, and decoding to
     /// uncompressed audio adds no second round of lossy compression.
     public static var opusFallback: OpusFallback { .aiff }
@@ -30,11 +28,8 @@ public struct AppSettings: Sendable {
         get { d.object(forKey: "preferBestQuality") as? Bool ?? true }
         set { d.set(newValue, forKey: "preferBestQuality") }
     }
-    /// Seconds between files in an Upgrades scan.
-    public static var scanPause: Double {
-        get { let v = d.double(forKey: "scanPause"); return v == 0 ? 1 : v }
-        set { d.set(min(max(newValue, 0.5), 10), forKey: "scanPause") }
-    }
+    /// Seconds between files in an Upgrades scan. Fixed (no longer a setting).
+    public static var scanPause: Double { 1 }
     /// Seconds within which two same-name tracks count as the same recording.
     public static var durationTolerance: Double {
         get { let v = d.double(forKey: "durationTolerance"); return v == 0 ? 10 : v }
