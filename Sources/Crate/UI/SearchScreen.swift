@@ -431,12 +431,15 @@ struct CollectionDetail: View {
         Button {
             Task { await controller.enqueueMissing(tracks, collection: ref) }
         } label: {
-            Label(!checked || missing == tracks.count ? (isAlbum ? "Download Album" : "Download All") : "Download \(missing) Not in Library",
-                  systemImage: "arrow.down.circle.fill")
+            // Plain HStack: Label's icon sits too close to the text in this style.
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.down.circle.fill")
+                Text("Download All")
+            }
         }
         .buttonStyle(.borderedProminent)
         .disabled(tracks.isEmpty || !checked || missing == 0)
-        .help(missing == 0 && checked ? "Every track is already in your library" : "Tracks you already have stay out of the queue but stay in the playlist")
+        .help(missing == 0 && checked ? "Every track is already in your library" : "Tracks you already have are skipped but stay in the playlist")
         Button {
             controller.enqueue(tracks.filter { selected.contains($0.sourceURL) }, collection: ref, total: tracks.count)
             selected = []
@@ -501,10 +504,9 @@ struct TrackRow: View {
             Toggle("", isOn: Binding(get: { selected }, set: toggle))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
-                // A fixed box: centered against the row, the same distance from what follows.
-                .frame(width: 18, height: 36)
+                .fixedSize()
             if let number {
-                Text("\(number)").monospacedDigit().foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
+                Text("\(number)").monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 18, alignment: .leading)
             } else {
                 ArtworkThumb(url: thumb(track.artworkURL), size: 36)
             }
@@ -527,6 +529,8 @@ struct TrackRow: View {
                 .help(match == .inLibrary ? "Already in your library; Crate will skip it" : match == .possible ? "Same name as a file you have, but the length differs or is unknown. Crate will ask." : "Download")
         }
         .padding(.vertical, 2)
+        // Row lines run the full width instead of starting at the title.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 
     private func thumb(_ url: URL?) -> URL? {

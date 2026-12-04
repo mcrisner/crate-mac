@@ -27,23 +27,31 @@ struct RootView: View {
             .frame(minWidth: 180, maxWidth: .infinity)
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 300)
             .safeAreaInset(edge: .bottom) {
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
-                } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "folder.fill").foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(AppSettings.libraryFolder.lastPathComponent).font(.callout.weight(.medium))
-                            Text([controller.indexStatus, controller.fingerprintStatus].compactMap { $0 }.joined(separator: "\n"))
-                                .font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(2)
+                HStack(alignment: .center, spacing: 6) {
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
+                    } label: {
+                        HStack(alignment: .center, spacing: 8) {
+                            Image(systemName: "folder.fill").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(AppSettings.libraryFolder.lastPathComponent).font(.callout.weight(.medium))
+                                Text([controller.indexStatus, controller.fingerprintStatus].compactMap { $0 }.joined(separator: "\n"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .help("Reveal the library folder in Finder")
+                    SettingsLink {
+                        Image(systemName: "gearshape").font(.body).foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Settings")
                 }
-                .buttonStyle(.plain)
-                .help("Reveal the library folder in Finder")
                 .padding(12)
             }
         } detail: {

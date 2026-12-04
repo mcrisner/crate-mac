@@ -109,9 +109,16 @@ struct HistoryScreen: View {
         }
         .toolbar {
             ToolbarItem {
-                TextField("Search history", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 180)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).imageScale(.small)
+                    TextField("Search history", text: $search).textFieldStyle(.plain)
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(width: 160)
             }
         }
         .navigationTitle("History")
@@ -233,8 +240,15 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Duplicate length tolerance") {
-                    Stepper(value: $tolerance, in: 0.5...10, step: 0.5) { Text(String(format: "%.1f s", tolerance)).monospacedDigit() }
-                        .onChange(of: tolerance) { _, v in AppSettings.durationTolerance = v }
+                    HStack(spacing: 4) {
+                        TextField("", value: $tolerance, format: .number.precision(.fractionLength(0...1)))
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 56)
+                            .labelsHidden()
+                        Text("s").foregroundStyle(.secondary)
+                        Stepper("", value: $tolerance, in: 0.5...Double.greatestFiniteMagnitude, step: 0.5).labelsHidden()
+                    }
+                    .onChange(of: tolerance) { _, v in AppSettings.durationTolerance = max(0.5, v) }
                 }
             }
             Section("Downloads") {

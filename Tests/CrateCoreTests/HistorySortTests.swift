@@ -28,3 +28,11 @@ final class HistorySortTests: XCTestCase {
         } }
     }
 }
+
+final class UpdateCheckTests: XCTestCase {
+    func testVersionOrder() {
+        XCTAssertTrue(UpdateCheck.isNewer("0.1.10", than: "0.1.9")); XCTAssertTrue(UpdateCheck.isNewer("0.2", than: "0.1.9"))
+        XCTAssertFalse(UpdateCheck.isNewer("0.1.1", than: "0.1.1")); XCTAssertFalse(UpdateCheck.isNewer("0.1.0", than: "0.1.1"))
+        XCTAssertTrue(UpdateCheck.isNewer("1.0.0", than: "0.9.9"))
+    }
+}

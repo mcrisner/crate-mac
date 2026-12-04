@@ -1,0 +1,24 @@
+{
+  "fill" : {
+    "automatic-gradient" : "srgb:0.12157,0.16078,0.21569,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        { "image-name" : "arrow.png", "name" : "arrow" }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.3 },
+      "translucency" : { "enabled" : false, "value" : 0 }
+    },
+    {
+      "layers" : [
+        { "image-name" : "record.png", "name" : "record" }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0 }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [ "macOS" ]
+  }
+}

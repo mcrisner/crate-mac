@@ -1,41 +1,41 @@
 # Crate
 
-Native macOS app that turns a pasted Spotify / SoundCloud link into a tagged,
-rekordbox-ready file in a flat library folder, skipping anything already there.
+A crate-digging tool for DJs on macOS. Search Apple Music, Spotify and SoundCloud, or paste links, to download the best available audio, tagged into one library folder. Crate skips tracks you already have, finds higher-quality copies of files you own, and hands albums and playlists to rekordbox through an XML import.
 
-## Build
+Requires macOS 26 or later on Apple Silicon.
 
-```bash
-./scripts/build-app.sh          # release build → build/Crate.app (ad-hoc signed)
-./scripts/build-app.sh debug    # debug build
-swift test                      # normalizer + link-detection tests
-```
+## Install
 
-Open `Package.swift` in Xcode to edit or debug.
+1. Download `Crate-<version>.zip` from [Releases](https://github.com/mcrisner/crate-mac/releases/latest) and unzip it.
+2. Drag **Crate** into Applications.
+3. Open it. Crate isn't notarized by Apple, so macOS blocks the first launch. Open **System Settings › Privacy & Security**, scroll down, and click **Open Anyway** next to the message about Crate. You only do this once per version.
+4. On first run Crate checks for its tools. It needs [Homebrew](https://brew.sh); the setup screen shows each install command and runs it only when you click Install.
+
+Crate checks for new versions once a day (or **Crate › Check for Updates…**). To update, download the new zip, quit Crate, and replace the app in Applications. Your library, settings and history are kept.
 
 ## Where things live
 
-- Library (read-only to Crate, except new files moved in): `~/Music/library`
+- Library: `~/Music/library` (change it in Settings)
+- rekordbox import file: `~/Music/rekordbox-import.xml`
+- Download engines, index, history: `~/Library/Application Support/Crate`
 - Staging: `~/Library/Caches/Crate/staging`
-- Engines (uv env with pinned spotDL, scdl, yt-dlp, mutagen), index, archives, history:
-  `~/Library/Application Support/Crate`
 
-## Phases
+## YouTube Music cookies (optional)
 
-1. Engine, library index, metadata dedupe, single tracks ✓
-2. Albums/playlists, tag read-back checks, rekordbox XML handoff ✓ (import confirmed in rekordbox 7.2.2)
-3. Fingerprint dedupe, failure handling (retry → update engines → other providers/candidates → song.link → pasted link → Needs attention), Spotify official-API fallback ✓
-4. Apple Music songs, albums, and public playlists (metadata from Apple; audio matched through spotDL) ✓
-5. Design polish ✓
+Without them, Spotify and Apple Music tracks come from YouTube Music at AAC 128 kbps. With a YouTube Music Premium account's cookies, they come at AAC 256 kbps. Sign in to music.youtube.com, export the site's cookies in Netscape `cookies.txt` format with a browser extension, and choose the file in Settings. Keep that file private. If downloads drop back to 128 kbps, export it again.
 
-## Testing
+## Build from source
+
+Needs Xcode 26 or later.
 
 ```bash
-.build/debug/crate-cli <links…>                 # run the real pipeline headlessly
-.build/debug/crate-cli --pick-first <link>      # auto-pick the first candidate on a failed match
+./scripts/build-app.sh          # release build → build/Crate.app (ad-hoc signed)
+./scripts/release.sh            # also zips it for a GitHub release
+swift test                      # unit tests
 ```
 
-## Notes
+The version comes from the `VERSION` file.
 
-- spotDL's default (no-login) mode returns no ISRC or genre. Add a Spotify developer app in Settings for the official-API fallback.
-- song.link/Odesli now requires an API key; without one, step 4 is skipped and logged.
+## Personal use
+
+Crate drives spotDL, scdl and yt-dlp. Respect the terms of the services you download from and the rights of the artists.
