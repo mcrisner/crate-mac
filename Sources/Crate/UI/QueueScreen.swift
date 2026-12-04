@@ -495,6 +495,9 @@ struct BatchHeader: View {
                 Spacer()
                 Text("\(finished) of \(members.count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
+            ForEach(batch.notes, id: \.self) { n in
+                Label(n, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+            }
             ProgressView(value: Double(finished), total: Double(max(members.count, 1)))
                 .tint(attention > 0 ? .orange : .accentColor)
         }

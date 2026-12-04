@@ -86,6 +86,8 @@ public enum LinkDetector {
             var u = URLComponents(); u.scheme = "https"; u.host = "soundcloud.com"
             if comps.count >= 3, comps[1] == "sets" {
                 u.path = "/\(comps[0])/sets/\(comps[2])"
+                // Private sets need their share token.
+                if comps.count >= 4, comps[3].hasPrefix("s-") { u.path += "/\(comps[3])" }
                 return DetectedLink(url: u.url!, source: .soundcloud, kind: .set, platformID: nil)
             }
             let nonTrack: Set<String> = ["tracks", "albums", "sets", "reposts", "likes", "followers", "following", "popular-tracks", "comments"]

@@ -362,7 +362,9 @@ public final class QueueController {
                     }
                 }
                 item.progress = nil
-            case .soundcloud: resolved = try await SoundCloudResolver.resolve(item.link, handle: handle, log: log)
+            case .soundcloud:
+                if item.link.kind == .set { item.message = "Reading the set…" }
+                resolved = try await SoundCloudResolver.resolve(item.link, handle: handle, log: log) { item.append($0) }
             case .appleMusic: resolved = try await AppleMusicResolver.resolve(item.link, log: log)
             default:
                 fail(item, "\(item.link.source.label) links arrive in a later phase.", step: 1); return
@@ -622,7 +624,7 @@ extension QueueController {
             children.append(child)
         }
         let batch = Batch(link: parent.link, title: title, itemIDs: children.map(\.id))
-        batch.notes = parent.log.filter { $0.contains("Warning") || $0.contains("skipped") }
+        batch.notes = parent.log.filter { $0.contains("Warning:") || $0.contains("; skipped") }.map { $0.dropFirst(9).replacingOccurrences(of: "Warning: ", with: "") }
         for c in children { c.batchID = batch.id }
         batches.insert(batch, at: 0)
         let idx = items.firstIndex { $0.id == parent.id } ?? 0

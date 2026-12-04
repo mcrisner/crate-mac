@@ -54,6 +54,14 @@ final class NormalizerTests: XCTestCase {
         }
     }
 
+    func testSetLinksAndMissingNote() {
+        let p = LinkDetector.parse("https://soundcloud.com/a/sets/b/s-XyZ?si=1")!
+        XCTAssertEqual(p.kind, .set); XCTAssertEqual(p.url.absoluteString, "https://soundcloud.com/a/sets/b/s-XyZ")
+        XCTAssertEqual(LinkDetector.parse("https://soundcloud.com/a/sets/b")!.url.path, "/a/sets/b")
+        XCTAssertNil(SoundCloudResolver.missingNote(total: 5, read: 5))
+        XCTAssertTrue(SoundCloudResolver.missingNote(total: 5, read: 3)!.contains("2 couldn't"))
+    }
+
     func testSanitize() {
         XCTAssertEqual(LibraryMover.sanitize("AC/DC - What?: \"Live\""), "AC-DC - What-- -Live-")
     }

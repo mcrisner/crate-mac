@@ -40,6 +40,18 @@ public enum SoundCloudSearch {
         return (j["tracks"] as? [[String: Any]] ?? []).compactMap(track).map { var m = $0; m.listName = ref.title; return m }
     }
 
+    /// A pasted set: its tracks in order, and how many SoundCloud says it has.
+    public static func set(at url: String) async throws -> (tracks: [TrackMetadata], total: Int) {
+        let j: [String: Any]
+        do { j = try await SearchHelper.soundcloud.call(["seturl", url]) } catch is CancellationError { throw CancellationError() } catch {
+            if let rl = RateLimit.from(error) { throw rl }
+            throw ResolveError.engine("Couldn't read this SoundCloud set. \(error.localizedDescription)")
+        }
+        let title = (j["title"] as? String) ?? "SoundCloud set"
+        let t = (j["tracks"] as? [[String: Any]] ?? []).compactMap(track).map { var m = $0; m.listName = title; return m }
+        return (t, max((j["total"] as? Int) ?? t.count, t.count))
+    }
+
     public static func warm() async { await SearchHelper.soundcloud.warm() }
 
     static func run(_ args: [String]) async throws -> [String: Any] {
@@ -136,6 +148,11 @@ def handle(cmd, arg=""):
                            "followers": x.followers_count, "avatar_url": x.avatar_url} for x in u.result()]}
     if cmd == "set":
         return {"tracks": [track(t) for t in full_tracks(client().get_playlist(int(arg)).tracks)]}
+    if cmd == "seturl":
+        p = client().resolve(arg)
+        if p is None or not hasattr(p, "tracks"):
+            raise ValueError("SoundCloud didn't recognise this set")
+        return {"title": p.title, "total": p.track_count, "tracks": [track(t) for t in full_tracks(p.tracks)]}
     if cmd == "user":
         return {"tracks": [track(t) for t in itertools.islice(client().get_user_tracks(int(arg), limit=50), 100)]}
     raise ValueError(cmd)

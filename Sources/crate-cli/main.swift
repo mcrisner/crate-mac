@@ -76,6 +76,15 @@ func main() async {
         }
         return
     }
+    if args.contains("--resolve-sc") {
+        for l in LinkDetector.detect(in: text) {
+            do {
+                let t = try await SoundCloudResolver.resolve(l, handle: nil, log: { _ in }) { print("note:", $0) }
+                print(l.kind.rawValue, t.count, t.first?.listName ?? "-", t.first.map { "\($0.displayArtist) – \($0.title) \($0.sourceURL)" } ?? "-")
+            } catch { print("ERR", l.url, error.localizedDescription) }
+        }
+        return
+    }
     if args.contains("--bench") {
         func t(_ n: String, _ f: () async throws -> Int) async {
             let t0 = Date()

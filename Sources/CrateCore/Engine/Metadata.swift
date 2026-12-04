@@ -155,7 +155,9 @@ public enum SpotifyResolver {
 
 public enum SoundCloudResolver {
     /// Uses `yt-dlp -J` (metadata only). scdl has no metadata-only mode.
-    public static func resolve(_ link: DetectedLink, handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async throws -> [TrackMetadata] {
+    public static func resolve(_ link: DetectedLink, handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void,
+                               note: ((String) -> Void)? = nil) async throws -> [TrackMetadata] {
+        if link.kind == .set { return try await set(link.url.absoluteString, note: note) }
         let args = ["-J", "--no-warnings", "--no-progress", "--flat-playlist", link.url.absoluteString]
         let r = try await ProcessRunner.run(Paths.ytdlp.path, args, handle: handle) { line, isErr in if isErr { log(line) } }
         if !r.succeeded, let rl = RateLimit.error(in: r.stderr) { throw rl }
@@ -164,9 +166,22 @@ public enum SoundCloudResolver {
             throw ResolveError.engine("Could not read SoundCloud metadata.\n" + r.stderr.split(separator: "\n").suffix(4).joined(separator: "\n"))
         }
         if (j["_type"] as? String) == "playlist" {
-            throw ResolveError.notFound("SoundCloud sets are coming in Phase 2.")
+            // A short link that leads to a set.
+            return try await set((j["webpage_url"] as? String) ?? link.url.absoluteString, note: note)
         }
         return [map(j, fallbackURL: link.canonical)]
+    }
+
+    /// Every track of a set, read the way Search reads them.
+    static func set(_ url: String, note: ((String) -> Void)?) async throws -> [TrackMetadata] {
+        let s = try await SoundCloudSearch.set(at: url)
+        guard !s.tracks.isEmpty else { throw ResolveError.notFound("This SoundCloud set has no tracks Crate can read. They may be private or removed.") }
+        if let n = missingNote(total: s.total, read: s.tracks.count) { note?(n) }
+        return s.tracks
+    }
+
+    static func missingNote(total: Int, read: Int) -> String? {
+        total > read ? "Warning: SoundCloud lists \(total) tracks; \(total - read) couldn't be read (private or removed)." : nil
     }
 
     static func map(_ j: [String: Any], fallbackURL: String) -> TrackMetadata {
