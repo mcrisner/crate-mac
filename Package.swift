@@ -7,6 +7,10 @@ let package = Package(
     products: [
         .executable(name: "Crate", targets: ["Crate"]),
     ],
+    dependencies: [
+        // In-app updates. Pinned: update signing keys and appcast format depend on it.
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+    ],
     targets: [
         .target(
             name: "CrateCore",
@@ -15,8 +19,9 @@ let package = Package(
         ),
         .executableTarget(
             name: "Crate",
-            dependencies: ["CrateCore"],
-            path: "Sources/Crate"
+            dependencies: ["CrateCore", .product(name: "Sparkle", package: "Sparkle")],
+            path: "Sources/Crate",
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         .executableTarget(
             name: "crate-cli",

@@ -285,11 +285,11 @@ struct SettingsView: View {
                     }
                     Spacer()
                     if updater.checking { ProgressView().controlSize(.small) }
-                    if let r = updater.available {
-                        Button("Download") { NSWorkspace.shared.open(r.download ?? r.page) }
+                    if updater.available != nil {
+                        Button("Install") { updater.checkWithWindow() }
                     }
                     // Answers here, in Settings, so the window stays open.
-                    Button("Check for Updates") { Task { await updater.check(quiet: false, inline: true) } }
+                    Button("Check for Updates") { updater.checkInline() }
                         .disabled(updater.checking)
                 }
             }

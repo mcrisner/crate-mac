@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import UserNotifications
 import CrateCore
+import Sparkle
 
 @main
 struct CrateApp: App {
@@ -13,20 +14,18 @@ struct CrateApp: App {
             RootView()
                 .environment(controller)
                 .environment(updater)
-                .sheet(item: $updater.found) { UpdateSheet(release: $0) }
-                .alert(updater.alert ?? "", isPresented: Binding(get: { updater.alert != nil }, set: { if !$0 { updater.alert = nil } })) { Button("OK") {} }
                 .frame(minWidth: 760, minHeight: 520)
                 .task {
                     controller.onBatchFinished = { batch in Notifier.batchFinished(batch) }
                     Notifier.requestAuthorization()
-                    Task { await updater.check(quiet: true) }
+                    updater.checkInBackground()
                     await controller.bootstrap()
                 }
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") { Task { await updater.check(quiet: false) } }
+                Button("Check for Updates…") { updater.checkWithWindow() }
             }
             CommandGroup(after: .newItem) {
                 Button("Clear History…") { controller.askClearHistory = true }
@@ -58,70 +57,59 @@ enum Notifier {
     }
 }
 
-/// Checks GitHub for a newer Crate: quietly once a day at launch, or when
-/// you choose Check for Updates.
+/// In-app updates through Sparkle: it reads the appcast published with each
+/// GitHub release, checks the update's EdDSA signature, then downloads it,
+/// swaps the app in place and relaunches.
 @MainActor
 @Observable
-final class Updater {
-    var found: UpdateCheck.Release?
-    var alert: String?
+final class Updater: NSObject, SPUUpdaterDelegate {
+    @ObservationIgnored private var sparkle: SPUStandardUpdaterController!
     /// Last result, shown in Settings › Updates.
     var status: String?
     var checking = false
+    /// Version of a newer release, when one was found.
+    var available: String?
 
-    /// Runs in the background on every launch (quiet: a popup only when
-    /// there's a newer version), and from the menu or Settings.
-    /// Newest release found, if newer than this one.
-    var available: UpdateCheck.Release?
-
-    func check(quiet: Bool, inline: Bool = false) async {
-        guard !checking else { return }
-        checking = true
-        defer { checking = false }
-        do {
-            let r = try await UpdateCheck.newer()
-            available = r
-            if let r {
-                status = "Crate \(r.version) is available"
-                if inline { return }
-                if quiet, UserDefaults.standard.string(forKey: "skippedVersion") == r.version { return }
-                found = r
-            } else {
-                status = "Crate is up to date"
-                if !quiet && !inline { alert = "Crate \(UpdateCheck.currentVersion) is the newest version." }
-            }
-        } catch {
-            status = "Couldn't check: \(error.localizedDescription)"
-            if !quiet && !inline { alert = "Couldn't check for updates: \(error.localizedDescription)" }
-        }
+    override init() {
+        super.init()
+        sparkle = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
     }
-}
 
-extension UpdateCheck.Release: Identifiable { public var id: String { version } }
+    /// On every launch: Sparkle's update window appears only when there's a
+    /// newer version (and not one you chose to skip).
+    func checkInBackground() {
+        guard sparkle.updater.canCheckForUpdates else { return }
+        sparkle.updater.checkForUpdatesInBackground()
+    }
 
-struct UpdateSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let release: UpdateCheck.Release
+    /// The menu item and the Install button: Sparkle's window, which also says
+    /// when you're up to date.
+    func checkWithWindow() { sparkle.checkForUpdates(nil) }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Crate \(release.version) is available").font(.title3.weight(.semibold))
-            Text("You have \(UpdateCheck.currentVersion).").foregroundStyle(.secondary)
-            if !release.notes.isEmpty {
-                ScrollView { Text(release.notes).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
-                    .frame(maxHeight: 180)
-            }
-            Text("To update: download the zip, quit Crate, and replace Crate in your Applications folder with the new one. Your library, settings and history are kept.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Skip This Version") { UserDefaults.standard.set(release.version, forKey: "skippedVersion"); dismiss() }
-                Spacer()
-                Button("Later") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Download") { NSWorkspace.shared.open(release.download ?? release.page); dismiss() }
-                    .keyboardShortcut(.defaultAction)
+    /// Settings' Check for Updates: answers in the Updates row, no window.
+    func checkInline() {
+        guard !checking, sparkle.updater.canCheckForUpdates else { return }
+        checking = true
+        sparkle.updater.checkForUpdateInformation()
+    }
+
+    nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        let v = item.displayVersionString
+        MainActor.assumeIsolated { available = v; status = "Crate \(v) is available" }
+    }
+
+    nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) {
+        MainActor.assumeIsolated { available = nil; status = "Crate is up to date" }
+    }
+
+    nonisolated func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        let e = error as NSError?
+        MainActor.assumeIsolated {
+            checking = false
+            if let e, e.domain == SUSparkleErrorDomain, e.code != Int(SUError.noUpdateError.rawValue),
+               e.code != Int(SUError.installationCanceledError.rawValue) {
+                status = "Couldn't check: \(e.localizedDescription)"
             }
         }
-        .padding(20)
-        .frame(width: 440)
     }
 }
