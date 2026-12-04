@@ -8,7 +8,8 @@ CONFIG="${1:-release}"
 swift build -c "$CONFIG" --arch arm64 --product Crate
 BIN="$(swift build -c "$CONFIG" --arch arm64 --show-bin-path)/Crate"
 
-APP="build/Crate.app"
+APP="${APP:-build/Crate.app}"
+mkdir -p "$(dirname "$APP")"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Crate"
