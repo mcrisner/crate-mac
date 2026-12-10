@@ -12,9 +12,45 @@ struct QueueScreen: View {
     @State private var dropTargeted = false
     @State private var showRekordbox = false
     @State private var staged: [StagedLink] = []
+    /// Groups folded shut: batch IDs, and `singlesKey` for "Tracks".
+    @State private var collapsed: Set<UUID> = []
+    private static let singlesKey = UUID()
     private let clipboardTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
+        SideDetail(showing: selectedItem != nil, close: { selected = nil }) {
+            main
+        } detail: {
+            if let item = selectedItem { ItemInspector(item: item) }
+        }
+        .onDrop(of: [.url, .plainText], isTargeted: $dropTargeted, perform: handleDrop)
+        .navigationTitle("Queue")
+        .toolbar {
+            ToolbarItemGroup {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
+                } label: { Label("Library", systemImage: "folder").toolbarLabel(last: false) }
+                    .help("Show the library folder in Finder")
+                Button { showRekordbox = true } label: { Label("rekordbox", systemImage: "music.note.list").toolbarLabel(first: false) }
+                    .help("How to bring Crate playlists into rekordbox")
+            }
+        }
+        .sheet(isPresented: $showRekordbox) { RekordboxGuide() }
+        .onReceive(clipboardTimer) { _ in checkClipboard() }
+        .onAppear { checkClipboard() }
+    }
+
+    private var selectedItem: QueueItem? {
+        selected.flatMap { id in controller.items.first { $0.id == id } }
+    }
+
+    private func toggle(_ id: UUID) {
+        withAnimation(.snappy(duration: 0.2)) {
+            if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
+        }
+    }
+
+    private var main: some View {
         VStack(spacing: 0) {
             if let notice = controller.queueNotice {
                 HStack {
@@ -44,17 +80,22 @@ struct QueueScreen: View {
                         let members = controller.items(in: batch)
                         let visible = controller.visibleItems(in: batch)
                         if !visible.isEmpty {
-                            BatchHeader(batch: batch, members: members)
+                            BatchHeader(batch: batch, members: members, collapsed: collapsed.contains(batch.id)) { toggle(batch.id) }
                                 .listRowSeparator(.hidden)
                                 .selectionDisabled()
-                            ForEach(visible) { item in QueueRow(item: item).tag(item.id) }
+                            if !collapsed.contains(batch.id) {
+                                ForEach(visible) { item in QueueRow(item: item).tag(item.id) }
+                            }
                         }
                     }
                     let singles = controller.activeItems.filter { $0.batchID == nil }
                     if !singles.isEmpty {
                         if controller.batches.contains(where: { !controller.visibleItems(in: $0).isEmpty }) {
-                            ListHeading(title: "Tracks")
-                            ForEach(singles) { item in QueueRow(item: item).tag(item.id) }
+                            GroupHeading(title: "Tracks", count: singles.count, collapsed: collapsed.contains(Self.singlesKey)) { toggle(Self.singlesKey) }
+                                .selectionDisabled()
+                            if !collapsed.contains(Self.singlesKey) {
+                                ForEach(singles) { item in QueueRow(item: item).tag(item.id) }
+                            }
                         } else {
                             ForEach(singles) { item in QueueRow(item: item).tag(item.id) }
                         }
@@ -63,33 +104,6 @@ struct QueueScreen: View {
                 .listStyle(.inset)
             }
         }
-        .onDrop(of: [.url, .plainText], isTargeted: $dropTargeted, perform: handleDrop)
-        .navigationTitle("Queue")
-        .toolbar {
-            ToolbarItemGroup {
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([AppSettings.libraryFolder])
-                } label: { Label("Library", systemImage: "folder").toolbarLabel(last: false) }
-                    .help("Show the library folder in Finder")
-                Button { showRekordbox = true } label: { Label("rekordbox", systemImage: "music.note.list").toolbarLabel(first: false) }
-                    .help("How to bring Crate playlists into rekordbox")
-            }
-        }
-        .inspector(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
-            // Fixed column limits on a stable container: if the limits followed
-            // the content, live updates (logs, progress) would resize the split
-            // view during AppKit's constraint pass and crash it.
-            Group {
-                if let id = selected, let item = controller.items.first(where: { $0.id == id }) {
-                    ItemInspector(item: item)
-                }
-            }
-            .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .inspectorColumnWidth(min: 300, ideal: 360, max: 520)
-        }
-        .sheet(isPresented: $showRekordbox) { RekordboxGuide() }
-        .onReceive(clipboardTimer) { _ in checkClipboard() }
-        .onAppear { checkClipboard() }
     }
 
     private var nothingToShow: Bool {
@@ -367,6 +381,9 @@ struct ItemActions: View {
         if item.stage == .needsAttention || item.stage == .cancelled {
             Button("Retry") { controller.retry(item, clearOverride: true) }
         }
+        if item.stage == .needsAttention {
+            Button("Resolve") { controller.resolve(item) }
+        }
         if let path = item.finalPath ?? item.existingFile.map({ URL(fileURLWithPath: $0.path) }) {
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([path]) }
         }
@@ -414,6 +431,7 @@ struct ItemInspector: View {
                     Text(item.subtitle).foregroundStyle(.secondary)
                     if let a = item.metadata?.album { Text(a).font(.caption).foregroundStyle(.secondary) }
                 }
+                .padding(.trailing, 24)
             }
             if case .differentLength(let files)? = item.decision {
                 GroupBox("Already in your library") {
@@ -441,7 +459,15 @@ struct ItemInspector: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            if item.stage == .needsAttention {
+            if case .verification(let issue, _)? = item.decision {
+                GroupBox("A check didn't pass") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(issue).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        DecisionButtons(item: item)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if showSources {
                 RecoveryPanel(item: item)
             }
             HStack {
@@ -455,15 +481,62 @@ struct ItemInspector: View {
         .padding()
     }
 
+    /// Failed, or held because a check didn't pass: offer other sources.
+    private var showSources: Bool {
+        if item.stage == .needsAttention { return true }
+        if case .verification? = item.decision { return true }
+        return false
+    }
+
     private func fmt(_ d: Double?) -> String {
         guard let d else { return "unknown length" }
         return String(format: "%d:%02d", Int(d) / 60, Int(d) % 60)
     }
 }
 
+/// Small arrow that folds a group open or shut.
+struct Disclosure: View {
+    let collapsed: Bool
+    let toggle: () -> Void
+    var body: some View {
+        Button(action: toggle) {
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(collapsed ? 0 : 90))
+                .frame(width: 14, height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(collapsed ? "Show tracks" : "Hide tracks")
+    }
+}
+
+/// "Tracks" above single tracks, foldable like a playlist.
+struct GroupHeading: View {
+    let title: String
+    let count: Int
+    let collapsed: Bool
+    let toggle: () -> Void
+    var body: some View {
+        HStack(spacing: 6) {
+            Disclosure(collapsed: collapsed, toggle: toggle)
+            Text(title).font(.headline)
+            Text("\(count)").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            Spacer()
+        }
+        .padding(.top, 8).padding(.bottom, 2)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: toggle)
+        .listRowSeparator(.hidden)
+    }
+}
+
 struct BatchHeader: View {
     let batch: Batch
     let members: [QueueItem]
+    var collapsed = false
+    var toggle: () -> Void = {}
 
     var body: some View {
         let done = members.filter { $0.stage == .ready }.count
@@ -473,6 +546,7 @@ struct BatchHeader: View {
         let finished = done + already + attention + members.filter { $0.stage == .cancelled }.count
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
+                Disclosure(collapsed: collapsed, toggle: toggle)
                 Image(systemName: batch.link.kind == .album ? "square.stack.fill" : "music.note.list")
                     .foregroundStyle(batch.link.source.tint)
                 Text(batch.title).font(.headline)
@@ -502,40 +576,59 @@ struct BatchHeader: View {
     }
 }
 
-/// Steps 3–5 for an item that needs attention: candidates from YouTube and
-/// song.link, plus any pasted link. The original metadata is always kept.
+/// Other sources for a track that needs attention or failed a check:
+/// YouTube and SoundCloud found in Crate (the artist's own uploads first),
+/// Bandcamp and Beatport in your browser, or any pasted link. The original
+/// metadata is always kept, and a source you pick is kept without asking again.
 struct RecoveryPanel: View {
     @Environment(QueueController.self) private var controller
     let item: QueueItem
     @State private var pasted = ""
 
+    private var candidates: [Candidate] {
+        if let c = item.candidates { return c }
+        if case .pickCandidate(let c)? = item.decision { return c }
+        return []
+    }
+
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
-                if let step = item.failureStep {
+                if item.stage == .needsAttention, let step = item.failureStep {
                     Text("Reached step \(step) of 6 in failure handling").font(.caption).foregroundStyle(.secondary)
                 }
-                if case .pickCandidate(let candidates)? = item.decision {
-                    ForEach(candidates) { c in
-                        HStack(alignment: .firstTextBaseline) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(c.title).lineLimit(1)
-                                Text([c.origin, c.channel, c.duration.map(Self.time)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer()
-                            Button("Open") { if let u = URL(string: c.url) { NSWorkspace.shared.open(u) } }
-                            Button("Use") { controller.useSource(c.url, for: item) }.buttonStyle(.borderedProminent)
-                        }
-                        .controlSize(.small)
-                    }
-                    if let d = item.metadata?.duration {
-                        Text("The original is \(Self.time(d)). Closest length is listed first.").font(.caption).foregroundStyle(.secondary)
-                    }
-                } else if item.metadata != nil {
+                HStack(spacing: 8) {
                     Button { Task { await controller.findSources(item) } } label: {
-                        Label("Search YouTube for Sources", systemImage: "magnifyingglass")
+                        Label(candidates.isEmpty ? "Search YouTube and SoundCloud" : "Search Again", systemImage: "magnifyingglass")
                     }
+                    .disabled(item.searchingSources || item.metadata == nil)
+                    if item.searchingSources { ProgressView().controlSize(.small) }
+                    Spacer(minLength: 0)
+                    Menu("Web") {
+                        Button("Search YouTube") { openSearch(.youtube, item) }
+                        Button("Search SoundCloud") { openSearch(.soundcloud, item) }
+                        Button("Search Bandcamp") { openSearch(.bandcamp, item) }
+                        Button("Search Beatport") { openSearch(.beatport, item) }
+                    }
+                    .fixedSize()
+                    .help("Search in your browser; paste the link you find below")
+                }
+                ForEach(candidates) { c in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(c.title).lineLimit(1).help(c.title)
+                            Text([c.origin, c.channel, c.duration.map(Self.time)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Button("Open") { if let u = URL(string: c.url) { NSWorkspace.shared.open(u) } }
+                        Button("Use") { controller.useSource(c.url, for: item) }.buttonStyle(.borderedProminent)
+                    }
+                    .controlSize(.small)
+                }
+                if !candidates.isEmpty, let d = item.metadata?.duration {
+                    Text("The original is \(Self.time(d)). The artist's own uploads are listed first, then the closest length.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     TextField("Paste any link to use instead", text: $pasted)
@@ -558,6 +651,21 @@ struct RecoveryPanel: View {
     static func time(_ d: Double) -> String { String(format: "%d:%02d", Int(d) / 60, Int(d) % 60) }
 }
 
+enum WebSearch: String {
+    case youtube = "https://www.youtube.com/results?search_query="
+    case soundcloud = "https://soundcloud.com/search?q="
+    case bandcamp = "https://bandcamp.com/search?q="
+    case beatport = "https://www.beatport.com/search?q="
+}
+
+@MainActor
+func openSearch(_ site: WebSearch, _ item: QueueItem) {
+    let q = [item.metadata?.displayArtist, item.metadata?.taggedTitle].compactMap { $0 }.joined(separator: " ")
+    let term = q.isEmpty ? item.title : q
+    if let url = URL(string: site.rawValue + (term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")) {
+        NSWorkspace.shared.open(url)
+    }
+}
 
 /// A pasted link after Return: loading, then what it points to (or why not).
 @Observable

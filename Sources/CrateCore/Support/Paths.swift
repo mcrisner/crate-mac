@@ -26,7 +26,9 @@ public enum Paths {
     public static let caches = home.appendingPathComponent("Library/Caches/Crate", isDirectory: true)
     public static var staging: URL { caches.appendingPathComponent("staging", isDirectory: true) }
 
-    public static let defaultLibrary = home.appendingPathComponent("Music/library", isDirectory: true)
+    public static let defaultLibrary = home.appendingPathComponent("Music/crate", isDirectory: true)
+    /// The default before 0.1.2. Installs that used it keep it.
+    public static let legacyLibrary = home.appendingPathComponent("Music/library", isDirectory: true)
     public static let rekordboxXML = home.appendingPathComponent("Music/rekordbox-import.xml")
 
     /// Directories searched for Homebrew-installed tools. A GUI app does not

@@ -16,7 +16,6 @@ public final class QueueController {
     public private(set) var libraryCount = 0
     public private(set) var indexStatus = "Not indexed yet"
     public private(set) var ready = false
-    public internal(set) var fingerprintStatus: String?
     /// Set when Spotify asks Crate to back off for a long time.
     public internal(set) var queuePausedUntil: Date?
     public internal(set) var queueNotice: String?
@@ -56,7 +55,9 @@ public final class QueueController {
     public var missingRequired: [DependencyStatus] { dependencies.filter { !$0.found && $0.id.required } }
 
     public func bootstrap() async {
+        AppSettings.pinLegacyLibraryIfNeeded()
         Paths.ensureDirectories()
+        try? FileManager.default.createDirectory(at: AppSettings.libraryFolder, withIntermediateDirectories: true)
         try? TagScript.install()
         loadAttention()
         await refreshDependencies()
@@ -92,7 +93,7 @@ public final class QueueController {
         indexStatus = "Indexing library…"
         await index.scan { msg in Task { @MainActor in self.indexStatus = msg } }
         libraryCount = await index.count
-        indexStatus = "\(libraryCount) tracks indexed"
+        indexStatus = Self.trackCount(libraryCount)
         ready = true
         startFingerprinting()
         let w = FolderWatcher { [weak self] in
@@ -101,14 +102,17 @@ public final class QueueController {
         w.start(AppSettings.libraryFolder)
         watcher = w
         pump()
+        upgrades.resumeIfInterrupted()
     }
 
     public func rescan() async {
         await index.scan()
         libraryCount = await index.count
-        indexStatus = "\(libraryCount) tracks indexed"
+        indexStatus = Self.trackCount(libraryCount)
         startFingerprinting()
     }
+
+    static func trackCount(_ n: Int) -> String { n == 1 ? "1 track" : "\(n) tracks" }
 
     public func libraryFolderChanged() async {
         await index.setFolder(AppSettings.libraryFolder)
@@ -202,6 +206,7 @@ public final class QueueController {
         item.flags = []
         item.keptDespiteCheck = false
         item.decision = nil
+        item.candidates = nil
         item.paused = false
         item.append("Retrying")
         pump()
@@ -419,12 +424,14 @@ public final class QueueController {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let progress: @Sendable (Double) -> Void = { p in Task { @MainActor in item.progress = p } }
             let result: DownloadResult
+            var scoutLabel: String?
             if let override = item.overrideURL {
                 item.append("Downloading the chosen source: \(override)")
                 result = try await Recovery.downloadURL(override, into: dir, handle: handle, progress: progress, log: log)
             } else if AppSettings.preferBestQuality, meta.source == .spotify || meta.source == .appleMusic,
-                      let r = try await betterSource(for: meta, dir: dir, handle: handle, progress: progress, log: log) {
+                      let (r, label) = try await betterSource(for: meta, dir: dir, handle: handle, progress: progress, log: log) {
                 result = r
+                scoutLabel = label
             } else {
                 try? FileManager.default.removeItem(at: dir)
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -432,6 +439,7 @@ public final class QueueController {
             }
             item.progress = nil
             if let m = result.matchedURL { item.append("Audio source: \(m)") }
+            item.downloadedFrom = scoutLabel ?? Self.origin(of: result.matchedURL ?? meta.sourceURL)
             try Task.checkCancellation()
 
             // 4. Probe; Opus/Vorbis become AIFF (or M4A) because rekordbox can't play them.
@@ -477,7 +485,7 @@ public final class QueueController {
                 item.fingerprint = fp
                 if !fp.isEmpty, let (match, sim) = await index.fingerprintMatch(fp, duration: probe.duration) {
                     item.existingFile = match
-                    item.append(String(format: "Audio fingerprint matches %@ (%.0f%% similar)", URL(fileURLWithPath: match.path).lastPathComponent, sim * 100))
+                    item.append(String(format: "Same audio as %@ (%.0f%% similar)", URL(fileURLWithPath: match.path).lastPathComponent, sim * 100))
                     if isClearlyBetter(probe, than: match) {
                         item.decision = .betterVersion(existing: match, staged: file, newBadge: probe.badge)
                         item.stage = .needsDecision
@@ -486,7 +494,7 @@ public final class QueueController {
                         return
                     }
                     item.stage = .alreadyInLibrary
-                    item.message = "Same audio as a file you have (fingerprint)"
+                    item.message = "Same audio as a file you have"
                     if let m = item.metadata { Downloaders.forget(m) }
                     cleanupStaging(item)
                     record(item)
@@ -521,15 +529,36 @@ public final class QueueController {
     /// The artist's SoundCloud, if it's better. A rate limit there waits
     /// instead of settling for lower quality; any other problem falls back.
     private func betterSource(for meta: TrackMetadata, dir: URL, handle: ProcessHandle,
-                              progress: @escaping @Sendable (Double) -> Void, log: @escaping @Sendable (String) -> Void) async throws -> DownloadResult? {
-        do {
-            guard let pick = try await QualityScout.search(for: meta, handle: handle, log: log) else { return nil }
-            return try await QualityScout.download(pick, into: dir, handle: handle, progress: progress, log: log)
-        } catch {
-            if error is CancellationError { throw error }
-            if let limit = RateLimit.from(error) { throw limit }
-            return nil
+                              progress: @escaping @Sendable (Double) -> Void, log: @escaping @Sendable (String) -> Void) async throws -> (DownloadResult, String)? {
+        // A search that fails for another reason (several downloads searching
+        // at once, a hiccup) gets one more try, so a track never misses a
+        // better upload that a later Upgrades scan would find.
+        for attempt in 1...2 {
+            do {
+                guard let pick = try await QualityScout.search(for: meta, handle: handle, log: log) else { return nil }
+                let r = try await QualityScout.download(pick, into: dir, handle: handle, progress: progress, log: log)
+                return (r, pick.label)
+            } catch {
+                if error is CancellationError { throw error }
+                if let limit = RateLimit.from(error) { throw limit }
+                log("Quality check didn't work (\(error.localizedDescription))\(attempt == 1 ? "; trying again" : "; using the usual source")")
+                try? FileManager.default.removeItem(at: dir)
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                if attempt == 1 { try await Task.sleep(for: .seconds(2)) }
+            }
         }
+        return nil
+    }
+
+    /// "YouTube Music", "SoundCloud"… from the URL the audio came from.
+    static func origin(of url: String?) -> String? {
+        guard let host = url.flatMap({ URL(string: $0)?.host?.lowercased() }) else { return nil }
+        if host.contains("music.youtube") { return "YouTube Music" }
+        if host.contains("youtube") || host.contains("youtu.be") { return "YouTube" }
+        if host.contains("soundcloud") { return "SoundCloud" }
+        if host.contains("bandcamp") { return "Bandcamp" }
+        if host.contains("spotify") || host.contains("apple") { return "YouTube Music" }
+        return host.replacingOccurrences(of: "www.", with: "")
     }
 
     private struct VerifyResult { var blocking: String? }
@@ -541,10 +570,15 @@ public final class QueueController {
         }
         if let expected = meta.duration, expected > 45, probe.duration > 0, probe.duration < 35 {
             r.blocking = "Looks like a \(Int(probe.duration))-second preview clip (track is \(Int(expected)) s)"
-        } else if let expected = meta.duration, abs(probe.duration - expected) > 3 {
+        } else if let expected = meta.duration, abs(probe.duration - expected) > AppSettings.durationTolerance {
             let diff = probe.duration - expected
             item.flags.append(String(format: "Length off by %+.0f s", diff))
-            r.blocking = String(format: "Downloaded audio is %.0f s; the source says %.0f s. It may be the wrong match.", probe.duration, expected)
+            if item.overrideURL != nil {
+                // You picked this source yourself: keep it, flagged, no extra click.
+                item.keptDespiteCheck = true
+            } else {
+                r.blocking = String(format: "Downloaded audio is %.0f s; the source says %.0f s. It may be the wrong match.", probe.duration, expected)
+            }
         }
         if probe.duration <= 0 { r.blocking = "File has no playable audio" }
         if tags.title != meta.taggedTitle || tags.artist != meta.displayArtist { r.blocking = r.blocking ?? "Tag read-back does not match (title/artist)" }
@@ -596,7 +630,8 @@ public final class QueueController {
         guard let m = item.metadata else { return }
         let e = HistoryEntry(id: item.id, date: Date(), title: m.taggedTitle, artist: m.displayArtist, source: m.source,
                              sourceURL: m.sourceURL, stage: item.stage, quality: item.probe?.badge,
-                             path: item.finalPath?.path ?? item.existingFile?.path)
+                             path: item.finalPath?.path ?? item.existingFile?.path,
+                             downloadedFrom: item.stage == .ready ? item.downloadedFrom : nil)
         history.removeAll { $0.id == e.id }
         // A track that finished no longer needs attention elsewhere in the list.
         if item.stage == .ready || item.stage == .alreadyInLibrary {
@@ -720,14 +755,9 @@ extension QueueController {
                 _ = next(); _ = next()
                 while await group.next() != nil {
                     done += 1
-                    if done % 10 == 0 || done == todo.count {
-                        self.fingerprintStatus = "Fingerprinting library: \(done)/\(todo.count)"
-                    }
                     _ = next()
                 }
             }
-            let n = await self.index.fingerprintedCount()
-            self.fingerprintStatus = todo.isEmpty ? nil : "\(n) tracks fingerprinted"
             self.fingerprintTask = nil
         }
     }
@@ -818,38 +848,57 @@ extension QueueController {
             waitAndRetry(item, .rateLimited(retryAfter: RateLimit.retryAfter(text), output: text))
         case .noMatch, .other:
             guard item.metadata != nil else { fail(item, error.localizedDescription, step: 1); return }
+            item.stage = .needsAttention
+            item.progress = nil
+            item.message = "Looking for other sources…"
             await findSources(item)
         }
         saveAttention()
     }
 
-    /// Steps 3–4: YouTube candidates (closest length first) and song.link
-    /// alternatives. Also runs for items restored without candidates.
+    /// Steps 3–4: YouTube and SoundCloud uploads (the artist's own first,
+    /// then closest length) and song.link alternatives. The track stays where
+    /// it is while this runs, so the screen you're on doesn't change.
     public func findSources(_ item: QueueItem) async {
-        guard let meta = item.metadata else { return }
-        do {
-            item.stage = .resolving
-            item.message = "Looking for other sources…"
-            item.failureStep = max(item.failureStep ?? 0, 3)
-            async let yt = Recovery.searchCandidates(for: meta, handle: nil)
-            async let alt = Recovery.odesli(for: meta, log: logger(item))
-            let ytResults = await yt
-            item.failureStep = 4
-            let altResults = await alt
-            var seen = Set<String>()
-            let candidates = (altResults + ytResults).filter { seen.insert($0.url).inserted && $0.url != item.overrideURL }
-            item.append("Step 3–4: \(ytResults.count) YouTube candidates, \(altResults.count) song.link links")
-            if candidates.isEmpty {
-                fail(item, "No match found anywhere. Paste a link to use instead, or search Bandcamp/Beatport.", step: 6)
+        guard let meta = item.metadata, !item.searchingSources else { return }
+        item.searchingSources = true
+        defer { item.searchingSources = false }
+        let attention = item.stage == .needsAttention
+        if attention { item.failureStep = max(item.failureStep ?? 0, 3) }
+        async let yt = Recovery.searchCandidates(for: meta, handle: nil)
+        async let sc = Recovery.soundCloudCandidates(for: meta)
+        async let alt = Recovery.odesli(for: meta, log: logger(item))
+        let (ytResults, scResults, altResults) = await (yt, sc, alt)
+        var seen = Set<String>()
+        let found = (ytResults + scResults + altResults).filter { seen.insert($0.url).inserted && $0.url != item.overrideURL }
+        item.append("Step 3–4: \(ytResults.count) YouTube, \(scResults.count) SoundCloud, \(altResults.count) song.link candidates")
+        item.candidates = found
+        if item.stage == .needsAttention {
+            if found.isEmpty {
+                fail(item, "No match found anywhere. Paste a link to use instead, or search Bandcamp or Beatport.", step: 6)
             } else {
-                item.decision = .pickCandidate(candidates)
-                item.stage = .needsAttention
+                item.decision = .pickCandidate(found)
                 item.message = "No good automatic match. Pick a source, or paste a link."
                 item.failureStep = 5
-                item.progress = nil
             }
+        } else if found.isEmpty {
+            item.append("No other sources found")
         }
         saveAttention()
+    }
+
+    /// Needs attention: you've dealt with it yourself, so it leaves the list.
+    public func resolve(_ item: QueueItem) {
+        guard item.task == nil else { return }
+        item.decision = nil
+        item.candidates = nil
+        item.stage = .cancelled
+        item.message = "Marked resolved"
+        item.append("You marked this resolved")
+        cleanupStaging(item)
+        if item.batchID == nil { hide([item]) }
+        saveAttention()
+        Task { await checkBatch(of: item) }
     }
 
     /// Download a picked candidate or a pasted URL, keeping the original
@@ -859,8 +908,11 @@ extension QueueController {
             item.message = "That isn't a link."
             return
         }
+        if case .verification? = item.decision { cleanupStaging(item) }
+        if case .betterVersion? = item.decision { cleanupStaging(item) }
         item.overrideURL = parsed.absoluteString
         item.decision = nil
+        item.candidates = nil
         item.skipDedupe = true
         item.append("Using \(parsed.absoluteString) with the original metadata")
         retry(item)
@@ -958,7 +1010,7 @@ extension QueueController {
             item.message = s.message
             item.failureStep = s.failureStep
             item.log = s.log + ["(restored from last session)"]
-            if let c = s.candidates, !c.isEmpty { item.decision = .pickCandidate(c) }
+            if let c = s.candidates, !c.isEmpty { item.decision = .pickCandidate(c); item.candidates = c }
             else if (s.failureStep ?? 0) >= 3, s.metadata != nil {
                 Task { await self.findSources(item) }
             }

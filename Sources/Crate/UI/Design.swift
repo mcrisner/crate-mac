@@ -125,3 +125,32 @@ struct ListHeading: View {
             .selectionDisabled()
     }
 }
+
+/// A list with a detail pane beside it. Drag the divider to resize the pane;
+/// its contents follow the width. Fixed limits, so live updates inside never
+/// resize the split view mid-layout.
+struct SideDetail<Main: View, Detail: View>: View {
+    let showing: Bool
+    var close: () -> Void
+    @ViewBuilder var main: Main
+    @ViewBuilder var detail: Detail
+
+    var body: some View {
+        HSplitView {
+            main.frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+            if showing {
+                ScrollView {
+                    detail.frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .overlay(alignment: .topTrailing) {
+                    Button(action: close) { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                        .keyboardShortcut(.cancelAction)
+                        .help("Close")
+                        .padding(10)
+                }
+                .frame(minWidth: 280, idealWidth: 360, maxWidth: 900, maxHeight: .infinity)
+            }
+        }
+    }
+}

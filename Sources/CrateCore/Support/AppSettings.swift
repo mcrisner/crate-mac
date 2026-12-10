@@ -9,6 +9,14 @@ public enum OpusFallback: String, CaseIterable, Codable, Sendable {
 public struct AppSettings: Sendable {
     private static let d = UserDefaults.standard
 
+    /// Before 0.1.2 the default was ~/Music/library. An install that already
+    /// has a library index keeps that folder; new installs use ~/Music/crate.
+    public static func pinLegacyLibraryIfNeeded() {
+        guard d.string(forKey: "libraryFolder") == nil,
+              FileManager.default.fileExists(atPath: Paths.indexDB.path),
+              FileManager.default.fileExists(atPath: Paths.legacyLibrary.path) else { return }
+        d.set(Paths.legacyLibrary.path, forKey: "libraryFolder")
+    }
     public static var libraryFolder: URL {
         get { d.string(forKey: "libraryFolder").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? Paths.defaultLibrary }
         set { d.set(newValue.path, forKey: "libraryFolder") }

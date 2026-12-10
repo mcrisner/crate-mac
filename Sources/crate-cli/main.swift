@@ -17,7 +17,7 @@ func main() async {
         let state = flag("--state", RekordboxXML.defaultStateURL), xmlURL = flag("--xml", Paths.rekordboxXML)
         let ups = flag("--upgrades", Paths.appSupport.appendingPathComponent("upgrades.json")), log = flag("--log", Paths.appSupport.appendingPathComponent("upgrades.log"))
         let lists = try! JSONDecoder().decode([RekordboxXML.Playlist].self, from: Data(contentsOf: state))
-        let rec = PlaylistRepair.recorded(upgradesJSON: try? Data(contentsOf: ups), log: try? String(contentsOf: log, encoding: .utf8), library: Paths.defaultLibrary)
+        let rec = PlaylistRepair.recorded(upgradesJSON: try? Data(contentsOf: ups), log: try? String(contentsOf: log, encoding: .utf8), library: Paths.legacyLibrary)
         let plan = PlaylistRepair.plan(lists, recorded: rec) { fm.fileExists(atPath: $0) }
         print("recorded replacements: \(rec.count); paths to remap: \(plan.moves.count)")
         for r in plan.rows { print("\(r.name): \(r.total) tracks, missing \(r.missingBefore) → \(r.missingAfter)"); r.unresolved.forEach { print("    unresolved: \($0)") } }
@@ -125,7 +125,7 @@ func main() async {
         let pick = QualityScout.Pick(url: args[i + 2], format: args[i + 3], label: "SoundCloud AAC 160", score: 160)
         // Test copies only: the old file goes to a "trash" folder beside it.
         let side = URL(fileURLWithPath: args[i + 1]).deletingLastPathComponent().appendingPathComponent("trash")
-        guard !args[i + 1].hasPrefix(Paths.defaultLibrary.path) else { print("refusing to run on the library"); exit(1) }
+        guard !args[i + 1].hasPrefix(AppSettings.libraryFolder.path) else { print("refusing to run on the library"); exit(1) }
         try? FileManager.default.createDirectory(at: side, withIntermediateDirectories: true)
         var rep = FileReplacer()
         rep.stagingRoot = side

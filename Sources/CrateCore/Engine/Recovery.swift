@@ -43,9 +43,20 @@ public enum Recovery {
         }
         var seen = Set<String>()
         entries = entries.filter { ($0["id"] as? String).map { seen.insert($0).inserted } ?? false }
-        // Closest length first.
-        if let d = meta.duration {
-            entries.sort { abs((($0["duration"] as? Double) ?? 1e9) - d) < abs((($1["duration"] as? Double) ?? 1e9) - d) }
+        // Uploads from the artist's own channel first, then closest length.
+        let artist = Normalizer.artistTokens(meta.artists)
+        func own(_ e: [String: Any]) -> Bool {
+            let ch = ((e["channel"] as? String) ?? (e["uploader"] as? String) ?? "")
+                .replacingOccurrences(of: " - Topic", with: "").replacingOccurrences(of: "VEVO", with: "")
+            return !ch.isEmpty && !Normalizer.artistTokens([ch]).isDisjoint(with: artist)
+        }
+        let d = meta.duration ?? 0
+        func off(_ e: [String: Any]) -> Double {
+            meta.duration == nil ? 0 : abs(((e["duration"] as? Double) ?? (e["duration"] as? Int).map(Double.init) ?? 1e9) - d)
+        }
+        entries.sort { a, b in
+            let oa = own(a), ob = own(b)
+            return oa != ob ? oa : off(a) < off(b)
         }
         return entries.prefix(limit).compactMap { e in
             guard let id = e["id"] as? String else { return nil }
@@ -53,6 +64,22 @@ public enum Recovery {
                              channel: (e["channel"] as? String) ?? (e["uploader"] as? String) ?? "",
                              duration: (e["duration"] as? Double) ?? (e["duration"] as? Int).map(Double.init),
                              url: "https://www.youtube.com/watch?v=\(id)", origin: "YouTube")
+        }
+    }
+
+    /// SoundCloud uploads of the track, the artist's own first, then closest length.
+    public static func soundCloudCandidates(for meta: TrackMetadata, limit: Int = 5) async -> [Candidate] {
+        guard let r = try? await SoundCloudSearch.search("\(meta.artists.first ?? meta.displayArtist) \(meta.taggedTitle)") else { return [] }
+        let artist = Normalizer.artistTokens(meta.artists)
+        let d = meta.duration ?? 0
+        let sorted = r.tracks.sorted { a, b in
+            let oa = !Normalizer.artistTokens(a.artists).isDisjoint(with: artist)
+            let ob = !Normalizer.artistTokens(b.artists).isDisjoint(with: artist)
+            if oa != ob { return oa }
+            return abs((a.duration ?? 1e9) - d) < abs((b.duration ?? 1e9) - d)
+        }
+        return sorted.prefix(limit).map {
+            Candidate(title: $0.title, channel: $0.displayArtist, duration: $0.duration, url: $0.sourceURL, origin: "SoundCloud")
         }
     }
 

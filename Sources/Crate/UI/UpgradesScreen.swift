@@ -55,13 +55,13 @@ struct UpgradesScreen: View {
             Button("Turn On Auto-replace") { scanner.autoReplace = true }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Each upgrade the scan finds is checked (same length and same audio fingerprint as yours). If it passes, it replaces your file right away, and your old file goes to the Trash. Every replacement is listed here and logged.\n\nrekordbox: when the file type changes (MP3 to M4A), cues, loops, beat grids and play history on that track won't carry over.")
+            Text("Each upgrade the scan finds is checked (same length and same audio as yours). If it passes, it replaces your file right away, and your old file goes to the Trash. Every replacement is listed here and logged.\n\nrekordbox: when the file type changes (MP3 to M4A), cues, loops, beat grids and play history on that track won't carry over.")
         }
         .confirmationDialog("Replace \(pendingCount) files?", isPresented: $confirmingAll, titleVisibility: .visible) {
             Button("Replace \(pendingCount) Files") { scanner.replaceAll() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Each file is checked first (same length and same audio fingerprint as yours). Files that pass get your tags and artwork, and the old file goes to the Trash. Files that fail a check are left alone.\n\nrekordbox: when the file type changes (MP3 to M4A), it's a new file path, so cues, loops, beat grids and play history on those tracks won't carry over.")
+            Text("Each file is checked first (same length and same audio as yours). Files that pass get your tags and artwork, and the old file goes to the Trash. Files that fail a check are left alone.\n\nrekordbox: when the file type changes (MP3 to M4A), it's a new file path, so cues, loops, beat grids and play history on those tracks won't carry over.")
         }
         .confirmationDialog("Replace this file?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
             if let c = confirming {
@@ -221,7 +221,7 @@ struct RedownloadSheet: View {
             Text("Redownload \(candidate.title)?").font(.title3.weight(.semibold))
             Label(candidate.message ?? "The new audio didn't pass the checks.", systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
-            Text("This skips the length and fingerprint match, so you may get a different recording. Crate downloads and checks the new file first, copies your tags and artwork, then moves \(URL(fileURLWithPath: candidate.path).lastPathComponent) to the Trash.")
+            Text("This skips the length and audio match, so you may get a different recording. Crate downloads and checks the new file first, copies your tags and artwork, then moves \(URL(fileURLWithPath: candidate.path).lastPathComponent) to the Trash.")
             Text("rekordbox: cues, loops, beat grids and play history may not carry over or line up.").foregroundStyle(.secondary)
             HStack {
                 Text("Source: \(pasted.isEmpty ? candidate.pick.label : "your link")").lineLimit(1)

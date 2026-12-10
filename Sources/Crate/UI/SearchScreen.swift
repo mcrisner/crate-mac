@@ -89,13 +89,40 @@ final class SearchModel {
         songs = []; collections = []; people = []; appleArtists = []; selected = []; matches = [:]; error = nil; searched = false
     }
 
-    func reset() { task?.cancel(); run += 1; searching = false; term = ""; clear() }
+    func reset() { task?.cancel(); run += 1; searching = false; term = ""; links = []; clear() }
+
+    /// Links typed or pasted into the search box, shown as cards like the
+    /// Queue's paste box, ready to queue.
+    var links: [StagedLink] = []
+
+    /// Queues the links in the search box, then clears it.
+    func queueLinks(_ controller: QueueController) {
+        guard !links.isEmpty else { return }
+        let previews = Dictionary(links.compactMap { s in s.preview.map { (s.link, $0) } }, uniquingKeysWith: { a, _ in a })
+        if controller.add(links: links.map(\.link), previews: previews) > 0 { reset() }
+    }
 
     func search(_ controller: QueueController, now: Bool) {
         task?.cancel()
         run += 1
         let mine = run, src = source
         let q = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        let found = LinkDetector.detect(in: q)
+        if !found.isEmpty {
+            searching = false
+            clear()
+            links = found.map { link in
+                if let s = links.first(where: { $0.link == link }) { return s }
+                let s = StagedLink(link: link)
+                Task {
+                    do { s.preview = try await LinkPreviewer.fetch(link) } catch { s.error = error.localizedDescription }
+                    s.loading = false
+                }
+                return s
+            }
+            return
+        }
+        links = []
         guard !q.isEmpty else { searching = false; clear(); shownSource = src; return }
         task = Task {
             let key = src.rawValue + "|" + q.lowercased()
@@ -173,13 +200,19 @@ struct SearchScreen: View {
     private var searchField: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").font(.title3).foregroundStyle(.secondary)
-            TextField(model.source == .soundcloud ? "Tracks, sets, artists on SoundCloud" : "Songs, artists, albums", text: $model.term)
+            TextField(model.source == .soundcloud ? "Tracks, sets, artists on SoundCloud, or a link" : "Songs, artists, albums, or a link", text: $model.term)
                 .textFieldStyle(.plain)
                 .font(.title3)
                 .focused($focused)
-                .onSubmit { model.search(controller, now: true) }
+                .onSubmit { if model.links.isEmpty { model.search(controller, now: true) } else { model.queueLinks(controller) } }
                 .onChange(of: model.term) { _, _ in model.search(controller, now: false) }
             ProgressView().controlSize(.small).opacity(model.searching ? 1 : 0)
+            if !model.links.isEmpty {
+                Button(model.links.count > 1 ? "Add \(model.links.count) to Queue" : "Add to Queue") { model.queueLinks(controller) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!controller.ready || model.links.contains { $0.failed })
+                    .fixedSize()
+            }
             if !model.term.isEmpty {
                 Button { model.reset(); focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -250,7 +283,23 @@ private struct SearchResults: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let error = model.error {
+        if !model.links.isEmpty {
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(model.links) { s in
+                        LinkCard(staged: s) {
+                            model.links.removeAll { $0.id == s.id }
+                            if model.links.isEmpty { model.reset() }
+                        }
+                    }
+                    Text("Press Return to add \(model.links.count == 1 ? "it" : "them") to the Queue.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
+                }
+                .padding(.horizontal, 16)
+            }
+        } else if let error = model.error {
             TopMessage("Search failed", symbol: "wifi.exclamationmark", text: error)
         } else if model.isEmpty {
             TopMessage(model.searching ? "Searching…" : (model.searched ? "No results" : "Search \(model.source.rawValue)"),

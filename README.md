@@ -13,7 +13,7 @@ Requires macOS 26 or later on Apple Silicon.
 
 Updates arrive automatically. Click **Install** when Crate says a new version is available, and it will relaunch on the new version.
 
-Music goes to `Music/library` in your home folder by default. Change it in Settings.
+Music goes to `Music/crate` in your home folder by default. Change it in Settings.
 
 ## YouTube Music cookies (better quality)
 
@@ -27,4 +27,4 @@ Anyone with that file can use your account, so keep it private. Export it again 
 
 ## rekordbox
 
-Click **rekordbox** on the Queue page for instructions. Crate only writes an XML file that you import, so it never touches rekordbox's own database.
+Click **rekordbox** on the Queue page for instructions.

@@ -6,44 +6,13 @@ struct AttentionScreen: View {
     @Environment(QueueController.self) private var controller
     @State private var selected: QueueItem.ID?
 
+    private var selectedItem: QueueItem? { selected.flatMap { id in controller.items.first { $0.id == id } } }
+
     var body: some View {
-        Group {
-            if controller.attentionItems.isEmpty {
-                TopMessage("All clear", symbol: "checkmark.seal", text: "Tracks Crate couldn't finish show up here.")
-            } else {
-                List(selection: $selected) {
-                    ForEach(controller.attentionItems) { item in
-                        HStack(spacing: 12) {
-                            ArtworkThumb(url: item.metadata?.artworkURL)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title).font(.headline).lineLimit(1)
-                                Text(item.subtitle).foregroundStyle(.secondary).lineLimit(1)
-                                Text(item.message ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                if let step = item.failureStep { Text("Step \(step) of 6").font(.caption2).foregroundStyle(.tertiary) }
-                            }
-                            Spacer()
-                            if case .pickCandidate(let c)? = item.decision {
-                                Pill(text: "\(c.count) sources", symbol: "list.bullet", tint: .accentColor)
-                            }
-                            Menu {
-                                Button("Retry") { controller.retry(item, clearOverride: true) }
-                                Button("Search YouTube for Sources") { Task { await controller.findSources(item) } }
-                                Divider()
-                                Button("Search Bandcamp") { open(search: "https://bandcamp.com/search?q=", item) }
-                                Button("Search Beatport") { open(search: "https://www.beatport.com/search?q=", item) }
-                            } label: {
-                                Image(systemName: "ellipsis.circle")
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                        }
-                        .padding(.vertical, 4)
-                        .contextMenu { ItemActions(item: item) }
-                        .tag(item.id)
-                    }
-                }
-                .listStyle(.inset)
-            }
+        SideDetail(showing: selectedItem != nil, close: { selected = nil }) {
+            list
+        } detail: {
+            if let item = selectedItem { ItemInspector(item: item) }
         }
         .navigationTitle("Needs attention")
         .toolbar {
@@ -58,24 +27,62 @@ struct AttentionScreen: View {
                 .disabled(controller.attentionItems.isEmpty)
                 .help("Copy this list as plain text")
         }
-        .inspector(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
-            // Fixed column limits on a stable container: if the limits followed
-            // the content, live updates (logs, progress) would resize the split
-            // view during AppKit's constraint pass and crash it.
-            Group {
-                if let id = selected, let item = controller.items.first(where: { $0.id == id }) { ItemInspector(item: item) }
+    }
+
+    @ViewBuilder private var list: some View {
+        if controller.attentionItems.isEmpty {
+            TopMessage("All clear", symbol: "checkmark.seal", text: "Tracks Crate couldn't finish show up here.")
+        } else {
+            List(selection: $selected) {
+                ForEach(controller.attentionItems) { item in
+                    HStack(spacing: 12) {
+                        ArtworkThumb(url: item.metadata?.artworkURL)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.headline).lineLimit(1)
+                            Text(item.subtitle).foregroundStyle(.secondary).lineLimit(1)
+                            Text(item.message ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            if let step = item.failureStep { Text("Step \(step) of 6").font(.caption2).foregroundStyle(.tertiary) }
+                        }
+                        Spacer()
+                        if item.searchingSources {
+                            ProgressView().controlSize(.small)
+                        } else if let c = item.candidates ?? pickList(item), !c.isEmpty {
+                            Pill(text: "\(c.count) sources", symbol: "list.bullet", tint: .accentColor)
+                        }
+                        Button("Resolve") { resolve(item) }
+                            .controlSize(.small)
+                            .help("Mark this as dealt with and take it off the list")
+                        Menu {
+                            Button("Retry") { controller.retry(item, clearOverride: true) }
+                            Button("Search YouTube and SoundCloud") { selected = item.id; Task { await controller.findSources(item) } }
+                            Divider()
+                            Button("Search YouTube in Browser") { openSearch(.youtube, item) }
+                            Button("Search SoundCloud in Browser") { openSearch(.soundcloud, item) }
+                            Button("Search Bandcamp") { openSearch(.bandcamp, item) }
+                            Button("Search Beatport") { openSearch(.beatport, item) }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                    }
+                    .padding(.vertical, 4)
+                    .contextMenu { ItemActions(item: item) }
+                    .tag(item.id)
+                }
             }
-            .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .inspectorColumnWidth(min: 300, ideal: 360, max: 520)
+            .listStyle(.inset)
         }
     }
 
-    private func open(search base: String, _ item: QueueItem) {
-        let q = [item.metadata?.displayArtist, item.metadata?.taggedTitle].compactMap { $0 }.joined(separator: " ")
-        let term = q.isEmpty ? item.link.url.absoluteString : q
-        if let url = URL(string: base + (term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")) {
-            NSWorkspace.shared.open(url)
-        }
+    private func pickList(_ item: QueueItem) -> [Candidate]? {
+        if case .pickCandidate(let c)? = item.decision { return c }
+        return nil
+    }
+
+    private func resolve(_ item: QueueItem) {
+        if selected == item.id { selected = nil }
+        controller.resolve(item)
     }
 
     private var exportText: String {

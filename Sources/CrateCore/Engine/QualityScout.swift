@@ -37,7 +37,7 @@ public enum QualityScout {
     /// Like `findBetter`, but a search that couldn't run throws instead of
     /// looking like "nothing better found".
     public static func search(for meta: TrackMetadata, baseline: Int? = nil, margin: Int = 1, trustArtists: Bool = true,
-                              handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async throws -> Pick? {
+                              lengthWindow: Double? = nil, handle: ProcessHandle?, log: @escaping @Sendable (String) -> Void) async throws -> Pick? {
         guard let duration = meta.duration else { return nil }
         let ceiling = baseline ?? youtubeMusicCeiling
         let wanted = Normalizer.keys(title: meta.title, artists: meta.artists, trustArtists: trustArtists)
@@ -47,10 +47,10 @@ public enum QualityScout {
         guard let j = try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any],
               let entries = j["entries"] as? [[String: Any]] else { throw ResolveError.engine("SoundCloud search gave no readable answer") }
 
-        // Same recording: length within 3 s, uploader is one of the artists,
+        // Same recording: length within the duplicate tolerance (Settings), uploader is one of the artists,
         // and the title (with its version label) matches.
         let matches = entries.filter { e in
-            guard let d = (e["duration"] as? Double) ?? (e["duration"] as? Int).map(Double.init), abs(d - duration) <= 3,
+            guard let d = (e["duration"] as? Double) ?? (e["duration"] as? Int).map(Double.init), abs(d - duration) <= (lengthWindow ?? max(3, AppSettings.durationTolerance)),
                   let title = e["title"] as? String, let uploader = e["uploader"] as? String else { return false }
             guard !Normalizer.artistTokens([uploader]).isDisjoint(with: artistTokens) else { return false }
             let theirs = Normalizer.keys(title: title, artists: [uploader], trustArtists: false)

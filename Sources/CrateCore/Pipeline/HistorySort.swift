@@ -39,7 +39,11 @@ public struct HistorySort: Codable, Equatable, Sendable {
 }
 
 extension HistoryEntry {
-    public var sourceName: String { source.label }
+    /// Where the audio was downloaded from; tracks you already had say so.
+    public var sourceName: String {
+        if let d = downloadedFrom, !d.isEmpty { return d }
+        return stage == .alreadyInLibrary ? "Already had" : source.label
+    }
     public var qualityName: String { quality ?? "" }
     public var resultName: String { stage == .ready ? "Downloaded" : stage.label }
 }

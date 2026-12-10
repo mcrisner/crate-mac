@@ -58,6 +58,11 @@ public final class QueueItem: Identifiable {
     /// Furthest failure-handling step reached (Phase 3 fills in steps 2–6).
     public internal(set) var failureStep: Int?
     public internal(set) var log: [String] = []
+    /// Other sources found for this track (YouTube, SoundCloud, song.link).
+    public internal(set) var candidates: [Candidate]?
+    public internal(set) var searchingSources = false
+    /// Where the audio actually came from: "YouTube Music", "SoundCloud AAC 160"…
+    public internal(set) var downloadedFrom: String?
 
     var handle: ProcessHandle?
     var task: Task<Void, Never>?
@@ -151,4 +156,6 @@ public struct HistoryEntry: Codable, Identifiable, Sendable {
     public var stage: Stage
     public var quality: String?
     public var path: String?
+    /// Where the audio came from. Empty for entries before 0.1.2.
+    public var downloadedFrom: String?
 }

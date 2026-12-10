@@ -10,7 +10,7 @@ struct HistoryTable: NSViewRepresentable {
     let reveal: ([HistoryEntry]) -> Void
 
     static let columns: [(HistorySort.Column, String, CGFloat, CGFloat)] = [
-        (.title, "Title", 110, 240), (.artist, "Artist", 90, 200), (.source, "Source", 60, 95),
+        (.title, "Title", 110, 240), (.artist, "Artist", 90, 200), (.source, "Downloaded From", 90, 160),
         (.quality, "Quality", 60, 95), (.result, "Result", 70, 120), (.date, "Date", 110, 150),
     ]
 

@@ -128,11 +128,22 @@ public final class UpgradeScanner {
     public func start(rescanAll: Bool = false) {
         guard !scanning, !starting else { return }
         starting = true
+        defaults.set(false, forKey: "upgradesStopped")
         setNotice(nil)
         task = Task { [weak self] in await self?.run(rescanAll: rescanAll) }
     }
 
-    public func stop() { task?.cancel() }
+    public func stop() {
+        defaults.set(true, forKey: "upgradesStopped")
+        task?.cancel()
+    }
+
+    /// A scan cut short by quitting (or an update relaunch) picks up where it
+    /// left off at the next launch. One you stopped waits for you.
+    public func resumeIfInterrupted() {
+        guard canResume, !defaults.bool(forKey: "upgradesStopped") else { return }
+        start()
+    }
 
     private func setNotice(_ text: String?) {
         noticeTask?.cancel()
@@ -217,7 +228,7 @@ public final class UpgradeScanner {
             let margin = max(24, score / 4)
             do {
                 let pick = try await waitingOutLimits {
-                    try await QualityScout.search(for: meta, baseline: score, margin: margin, trustArtists: false, handle: nil, log: { _ in })
+                    try await QualityScout.search(for: meta, baseline: score, margin: margin, trustArtists: false, lengthWindow: 3, handle: nil, log: { _ in })
                 }
                 memory.mark(f.path, mtime: mtime)
                 if let pick, !candidates.contains(where: { $0.path == f.path && $0.status == .replacing }) {
@@ -229,7 +240,9 @@ public final class UpgradeScanner {
                     if autoReplace, !Task.isCancelled { await replace(c) }
                 }
             } catch {
-                if Task.isCancelled || error is CancellationError { break }
+                // Only Stop Scan ends the scan. A search that failed for any
+                // other reason is tried again next scan; the rest carry on.
+                if Task.isCancelled { break }
                 memory.searchFailed(f.path)
             }
             scanned += 1
