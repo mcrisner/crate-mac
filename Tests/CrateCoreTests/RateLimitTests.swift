@@ -16,15 +16,15 @@ final class RateLimitTests: XCTestCase {
     }
     func testBackoffSlowsAndRecovers() {
         var b = Backoff()
-        XCTAssertEqual(b.allowed(3), 3)
-        XCTAssertEqual(b.hit(retryAfter: nil, limit: 3), 30); XCTAssertEqual(b.allowed(3), 1)
-        XCTAssertEqual(b.hit(retryAfter: 600, limit: 3), 600)
-        for _ in 0..<20 { _ = b.hit(retryAfter: nil, limit: 3) }
-        XCTAssertEqual(b.hit(retryAfter: nil, limit: 3), 900); XCTAssertEqual(b.allowed(3), 1)
-        for _ in 0..<5 { b.ok(limit: 3) }
-        XCTAssertEqual(b.allowed(3), 2)
-        for _ in 0..<200 { b.ok(limit: 3) }
-        XCTAssertEqual(b, { var n = Backoff(); for _ in 0..<1 { n.ok(limit: 3) }; return n }()); XCTAssertEqual(b.allowed(3), 3)
+        XCTAssertEqual(b.allowed(6), 6)
+        XCTAssertEqual(b.hit(retryAfter: nil, limit: 6), 30); XCTAssertEqual(b.allowed(6), 5)
+        XCTAssertEqual(b.hit(retryAfter: 600, limit: 6), 600); XCTAssertEqual(b.allowed(6), 4)
+        for _ in 0..<20 { _ = b.hit(retryAfter: nil, limit: 6) }
+        XCTAssertEqual(b.hit(retryAfter: nil, limit: 6), 900); XCTAssertEqual(b.allowed(6), 1)
+        for _ in 0..<5 { b.ok(limit: 6) }
+        XCTAssertEqual(b.allowed(6), 2)
+        for _ in 0..<500 { b.ok(limit: 6) }
+        XCTAssertEqual(b, { var n = Backoff(); for _ in 0..<1 { n.ok(limit: 6) }; return n }()); XCTAssertEqual(b.allowed(6), 6)
     }
 
     @MainActor

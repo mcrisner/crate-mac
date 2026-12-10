@@ -41,11 +41,11 @@ public struct Backoff: Sendable, Equatable {
     public init() {}
 
     /// Seconds to wait: what the service asked for, or 30 s doubling to 15 min.
-    /// Downloads at once are halved.
+    /// One fewer download at once per hit, down to one.
     public mutating func hit(retryAfter: Int?, limit full: Int) -> Double {
         hits += 1
         good = 0
-        limit = max(1, (limit ?? full) / 2)
+        limit = max(1, (limit ?? full) - 1)
         let own = min(900, 30 * pow(2, Double(min(hits, 6) - 1)))
         return max(own, Double(retryAfter ?? 0))
     }
